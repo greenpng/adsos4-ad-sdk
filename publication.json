@@ -1,0 +1,465 @@
+{
+  "kind": "ad-sdk",
+  "repository": "greenpng/adsos4-ad-sdk",
+  "visibility": "public",
+  "status": "prepared-not-published",
+  "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a",
+  "files": [
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/.github/workflows/ci.yml",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/.github/workflows/ci.yml",
+      "sha256": "45c578f81b7a1cdbdf1f0a5f7d933ff2ef062392816d2e07075bf81df61a6cab",
+      "git_blob": "1cc1164415463d36d8de79d79949458fd4df2f4b",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/LICENSE",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/LICENSE",
+      "sha256": "51e815d792c8e245519d22f63763756d18133ae0936b8b1aec3403102c4a690c",
+      "git_blob": "74f6e65ae060212e962d78a928f887fc79ec0f2b",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/NOTICE.md",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/NOTICE.md",
+      "sha256": "f3f4d233cb6e69cb0c4362124285292646b41a1f38e82b97eded9d3f6c4a2ba6",
+      "git_blob": "4c2cccb440e7678318cf958adae3484520d1178a",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/README.md",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/README.md",
+      "sha256": "d3672e3bceb39d58528dd22117f00c09b55cc5dd4bbc560df9dadf502e8390f6",
+      "git_blob": "b474baa435891d8bef8ef42cd59ad0ce370c044a",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/android/README.md",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/android/README.md",
+      "sha256": "2bd444a107cef9ca3bb4ca2f74cef21c7dbe83b7c166e2a4031f78160a3ed126",
+      "git_blob": "5ce72e52d0dfea0f79fdd62e94acc2233a84acfe",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/android/adsos-sdk/build.gradle.kts",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/android/adsos-sdk/build.gradle.kts",
+      "sha256": "916c451028976dbb1f6becee47a3b4d35f08abfb3bd0a6e1d2183ece0b43c198",
+      "git_blob": "8e618b165493e4f575acd8f18c64a86ca05635d1",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/android/adsos-sdk/src/main/java/io/adsos/sdk/AdsosBannerView.kt",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/android/adsos-sdk/src/main/java/io/adsos/sdk/AdsosBannerView.kt",
+      "sha256": "057edf63dc13c405943efdd6f34e30ad6eca5663d4ebf5b9edd9c5f77263a1e8",
+      "git_blob": "a161e5fd55a7d67b7470657bca321d7acddbe3b8",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/android/adsos-sdk/src/main/java/io/adsos/sdk/AdsosClient.kt",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/android/adsos-sdk/src/main/java/io/adsos/sdk/AdsosClient.kt",
+      "sha256": "add607767d031c00373f0fbd86b163cd1ab5ba0b5ab8f473aba9c3352baaa2e7",
+      "git_blob": "1f82f129f923a0b2c141021fb12941160c414db1",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/android/gradle/libs.versions.toml",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/android/gradle/libs.versions.toml",
+      "sha256": "56a1992befb6ebbcf2d67a859974311a841084d0fbd41cc11f725e782ae488a5",
+      "git_blob": "bba5a72b332af493cfde0a5756db0328ba49cdb0",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/android/settings.gradle.kts",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/android/settings.gradle.kts",
+      "sha256": "84fdf1abd1949a1b1e7401d43b09280bcd12e65632d4d17d0b08978cedc4665c",
+      "git_blob": "b2c0f16371f023f3e7029d939039068450f2864b",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/flutter/README.md",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/flutter/README.md",
+      "sha256": "1c0f132daa89ca4305c36b66965945b9ceec812af3270d9f7b77ea9a1e0c3b35",
+      "git_blob": "ea5d5b9343a732a60ffa31988e76eed758ec7cda",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/flutter/lib/adsos.dart",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/flutter/lib/adsos.dart",
+      "sha256": "125a1152102aefe81da3bda393efdc7879e86ac888d64e24c5cec0e266983cf3",
+      "git_blob": "9b1e802b5df64a9454c20fc412d6cf0f5a7b7dff",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/flutter/lib/adsos_banner.dart",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/flutter/lib/adsos_banner.dart",
+      "sha256": "59036c198b3e40e715814118619e19b0f0f811540cb37ffd670adeb4cd55c3af",
+      "git_blob": "8dd45514f35e6dfa7bf7691d8f0b7749b136365a",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/flutter/pubspec.yaml",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/flutter/pubspec.yaml",
+      "sha256": "2b31e29f880e41dba11eeda3f2ab15662bae35819fb089b18c794b1c229fa266",
+      "git_blob": "95654b4c04c500c87baa1bcfdb6d8fe4a7743b4d",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/ios/Package.swift",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/ios/Package.swift",
+      "sha256": "1b943857fb2cdf449f8d571c0d0a5328bc34296a174085bf97b32267a4ab36e3",
+      "git_blob": "2babeaf760b8ad9b5ef5c434d0d56f0f42401b1d",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/ios/README.md",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/ios/README.md",
+      "sha256": "7d52d60096a926ea69fe2aca70099bf963a2e4c426f6fd2a716925c3ffed225f",
+      "git_blob": "de35484b61c93251b07356f10bbd3425cd8db9f9",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/ios/Sources/AdsosSDK/AdsosBannerView.swift",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/ios/Sources/AdsosSDK/AdsosBannerView.swift",
+      "sha256": "e5b0155b7750e83f8fecaedc21740c5d0a2d702f61763227f7851a70228feb20",
+      "git_blob": "59d3e4aa05cdf1452e7fd17b9d3211e06242c9ed",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/ios/Sources/AdsosSDK/AdsosClient.swift",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/ios/Sources/AdsosSDK/AdsosClient.swift",
+      "sha256": "84825929177bc73bd3fffe67812c07e8eee127eeae26e93a6cda2ae04faee40d",
+      "git_blob": "15f33855104b2f47d31afb429f142cc2df37a3ef",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/react-native/README.md",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/react-native/README.md",
+      "sha256": "cd6691007358e49deba0a77d8b0af70377bdc781706e5a6f9a314e2df4c0403f",
+      "git_blob": "07d02b791d83e1577351ee1ba350d68b45935439",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/react-native/package.json",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/react-native/package.json",
+      "sha256": "19abbb479f6a5d230bcb75c6364dc5b920b01da4d635ed065a5f5b8183e3c0f5",
+      "git_blob": "c98ad3e08c0d0aa4f7634036923ca5fbed56388d",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/react-native/pnpm-lock.yaml",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/react-native/pnpm-lock.yaml",
+      "sha256": "3de45526d2b51ddd74b5f4c11aee9b67cdb0529d4b94813567eac3b71eb0092d",
+      "git_blob": "1f52c69b0c21cc4b7d1db7d1b5ddeebb77cc0de6",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/react-native/src/banner.tsx",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/react-native/src/banner.tsx",
+      "sha256": "b4502067e43708883b7d4ef7524ebbd7987e1162828278c8dc1d0a7891a1f2de",
+      "git_blob": "95ea52f267e9309668fb027cf58beefe2ab14dc6",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/react-native/src/index.ts",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/react-native/src/index.ts",
+      "sha256": "b74c8ffa14b145b880194492dc8b857069af21738e0ccc334aeb7f233696a89f",
+      "git_blob": "5cf996ffd4e7f97a82df21b926213a03c7a14d79",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/react-native/test/client.test.ts",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/react-native/test/client.test.ts",
+      "sha256": "49be1bebfc97f2476309d24d5efc722dc0ecd911f2ee82dcc2d985cab94b1f84",
+      "git_blob": "d16db09d66f072b1ad26af49d4f1571a7cbf27e9",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/uniapp/README.md",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/uniapp/README.md",
+      "sha256": "6822d4286443e053d46bc03035b979955723b07bb4a6bf80e2261fd42850b34b",
+      "git_blob": "69946bc8abea02c35597f1ac822256c87f540f35",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/uniapp/manifest.json",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/uniapp/manifest.json",
+      "sha256": "7c87dc114868bce11fdd0829a1bf2e408745e2e41d107465748485a6043b0659",
+      "git_blob": "e1dc19621163598ec860c44992d2c47edba2d8c4",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/uniapp/src/adsos-banner.vue",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/uniapp/src/adsos-banner.vue",
+      "sha256": "613d253f157f59b22360612169ef1d90cb0906245db9d3ca208209bbd259a1eb",
+      "git_blob": "026346313ed521cfe4cd1afc220f223cab6f1d98",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/uniapp/src/adsos.js",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/uniapp/src/adsos.js",
+      "sha256": "e18b3a4562f1816e58065019ad20b3ed73ebcf14bbb10bbb859265f0ec6da78f",
+      "git_blob": "4c2779d078505d0bdbf4ea8a23d60fe0085be594",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/uniapp/test/adsos.test.js",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/uniapp/test/adsos.test.js",
+      "sha256": "8b96c271365f92585ed99fd06ffda769daec66254db56ee3c4cbbf74d7e5d84c",
+      "git_blob": "69c5515c2e37fbc52404106a9f444b96c903aa93",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/unity/CoreTests/AdsosCoreTests.cs",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/unity/CoreTests/AdsosCoreTests.cs",
+      "sha256": "28a0de50244e03838c3878bc7e8b21a828044dab6d530f7c05745a7550472dae",
+      "git_blob": "5a52d20b101ba605097b685f9f5f4fcc4613c2e3",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/unity/CoreTests/AdsosCoreTests.csproj",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/unity/CoreTests/AdsosCoreTests.csproj",
+      "sha256": "f92df41465bcf9662293ecb8a4edc50a5e2cd8dddf8a801b4e1ece5003044b31",
+      "git_blob": "f37bd949b36cd03fed824480b55bc1ece0e7ab78",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/unity/README.md",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/unity/README.md",
+      "sha256": "6b5b34f415d3996dfcd97262469674475bcba081ae142c9d67a680db17a20e12",
+      "git_blob": "2baada12853b097dda898b3a0bb9b71951d8bd2f",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/unity/Runtime/AdsosClient.cs",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/unity/Runtime/AdsosClient.cs",
+      "sha256": "5e8309660f28eb9db4264769e57c57a2703fc0947102d71f138b8986b08c3099",
+      "git_blob": "1011bef4f77c1dc1d69b3ab129712ecba71bad27",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/unity/Runtime/AdsosSDK.asmdef",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/unity/Runtime/AdsosSDK.asmdef",
+      "sha256": "6db3361c310e1fdeecbb757e076f88260b0230378deb328c43bad1bbcd6bed87",
+      "git_blob": "467218f0d93a793fb6983d047993852ba656abae",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/unity/Runtime/Core/AdsosCore.cs",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/unity/Runtime/Core/AdsosCore.cs",
+      "sha256": "05e7fd2e0aa204cd80974fb357cbfe188b706e5e1c7ee664316fa93327a2a718",
+      "git_blob": "2ebe4b066bede6a48383795b10f102eb9668fed2",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/sdk/unity/package.json",
+      "type": "source",
+      "source_path": "modules/ad-suite/sdk/unity/package.json",
+      "sha256": "fbfdc2f4ac55e0ac0c0233e452d51211bfcdc51b210908f8a524f2030f4f4305",
+      "git_blob": "a22b05fe861936eb5725c387fade9008686d0f44",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/web/sdk/src/adsos.ts",
+      "type": "source",
+      "source_path": "modules/ad-suite/web/sdk/src/adsos.ts",
+      "sha256": "360e808da1310df4e85496895ef701e82399da3860ef25e15eb170b0b5b03c0b",
+      "git_blob": "95e20555f5b0f95e3078b9557047b5d83a12d0b1",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/web/sdk/src/browser.ts",
+      "type": "source",
+      "source_path": "modules/ad-suite/web/sdk/src/browser.ts",
+      "sha256": "1c5b99b9c432291754fc1294e1427157679bff1072c7bf0629e8e418a695e130",
+      "git_blob": "8532470b8b8a41c2c7e27059a632ff4cfa3abbb3",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/web/sdk/src/consent.ts",
+      "type": "source",
+      "source_path": "modules/ad-suite/web/sdk/src/consent.ts",
+      "sha256": "f483e4cb198ef53001a7dc4a35ec447357fdc47e3e7e760243d01112baaf17b6",
+      "git_blob": "57fc8f6ec162841db8b36de695489dc3cea682d3",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/web/sdk/src/crypto-vm.ts",
+      "type": "source",
+      "source_path": "modules/ad-suite/web/sdk/src/crypto-vm.ts",
+      "sha256": "db025d5110a4cc892287089b0e73f54d4e26073dbc86ff2de9a22c4b976fb97e",
+      "git_blob": "94b2f7eb079d9f9af37c7675c723f7b15cdabe5a",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/web/sdk/src/global.ts",
+      "type": "source",
+      "source_path": "modules/ad-suite/web/sdk/src/global.ts",
+      "sha256": "932366e668a7a1821b19555d081b7c50e357ef4abf260b8de078e664e76f1985",
+      "git_blob": "032d25024676d3bcda0772ef5368696161649026",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/web/sdk/src/index.ts",
+      "type": "source",
+      "source_path": "modules/ad-suite/web/sdk/src/index.ts",
+      "sha256": "045fd1d3a47cfbde69a1023af6981bc4dfb81a7a7de791cd43797834f3f35c8d",
+      "git_blob": "b7ea91721a23f4cbb56afe2960473c747755a587",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/web/sdk/src/prebid-adapter.ts",
+      "type": "source",
+      "source_path": "modules/ad-suite/web/sdk/src/prebid-adapter.ts",
+      "sha256": "2f953772967f42c4476ef5711160e333a4619f2c1273225d334fdac6c3332969",
+      "git_blob": "344737f67238b15ed2a10c387d855d855b0b5308",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/web/sdk/src/render.ts",
+      "type": "source",
+      "source_path": "modules/ad-suite/web/sdk/src/render.ts",
+      "sha256": "b3d18b73c7cd2b71457a2bb3fc0da043bbfe32e2bdb033f5a053625059c92358",
+      "git_blob": "534314286158fa6f0069d917cc8f15d86d0a57ab",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/web/sdk/src/transport.ts",
+      "type": "source",
+      "source_path": "modules/ad-suite/web/sdk/src/transport.ts",
+      "sha256": "4c72be1165b867c6f6ddee2c2e8cdc0eeacb6c4d474713cd3c86366859120ea4",
+      "git_blob": "3a00fd50c0a0a26167c6a575f9f3b458ebf1a7fb",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/web/sdk/src/types.ts",
+      "type": "source",
+      "source_path": "modules/ad-suite/web/sdk/src/types.ts",
+      "sha256": "51ac914951c151c92631c2ddcd0321ee1f648782cd932143eff65d8dd53c71e0",
+      "git_blob": "228a8547043b78bd38e01611738d7a226dc4ecee",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/web/sdk/src/video.ts",
+      "type": "source",
+      "source_path": "modules/ad-suite/web/sdk/src/video.ts",
+      "sha256": "7f3ca7dd74aa17956975869f1aff7357927859d2facd1eea03d2b3af61b59e59",
+      "git_blob": "20177344669eea956098ac1b6d2fcffe77599c10",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/web/sdk/src/viewability.ts",
+      "type": "source",
+      "source_path": "modules/ad-suite/web/sdk/src/viewability.ts",
+      "sha256": "f61d489f4087c77da3b2cacfa5441010598319a873f3ff35891778abd0c1b152",
+      "git_blob": "0abf632fdaa0f80d143d9991f7a22a4b0af801ce",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/web/sdk/test/adsos.test.ts",
+      "type": "source",
+      "source_path": "modules/ad-suite/web/sdk/test/adsos.test.ts",
+      "sha256": "a7d5ea6ae8d51c04142bd542e021c0a87f09e65d60bfc004129f97c58b6ff99f",
+      "git_blob": "c2f458aae1d3d91c185938a12579fcc270703a5a",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/web/sdk/test/bundle_render.test.ts",
+      "type": "source",
+      "source_path": "modules/ad-suite/web/sdk/test/bundle_render.test.ts",
+      "sha256": "d9794fbf687e56b044054a38ab0c165fd65ff66b1030114c5961f814d85be87e",
+      "git_blob": "4b7aae1256017b83c06e3b542c8a6edfc6d6ad07",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/web/sdk/test/prebid-adapter.test.ts",
+      "type": "source",
+      "source_path": "modules/ad-suite/web/sdk/test/prebid-adapter.test.ts",
+      "sha256": "f62c51ee9f26439114f1303c67c5e9c022b411885011ecb2c4706b070ad07393",
+      "git_blob": "b0ce1648a7632a2df6652fdba6c5ca3d29f3bfd9",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": "legacy-v3/modules/ad-suite/web/sdk/test/render.test.ts",
+      "type": "source",
+      "source_path": "modules/ad-suite/web/sdk/test/render.test.ts",
+      "sha256": "75330f612a5c026653a1e5739f8a7911a167fe7a916a57620dc9d585e6e7bfc8",
+      "git_blob": "85da9e819406fee97b2f42c111cfd98ef620da88",
+      "source_commit": "b73073bd4ee88ed1ebca2413c53e8d7f41fba68a"
+    },
+    {
+      "path": ".github/workflows/checks.yml",
+      "type": "distribution",
+      "sha256": "ef9795b7787f122a2145003afa7adf66d4ad9edecd4627e61c7907427f7c57b9"
+    },
+    {
+      "path": ".gitignore",
+      "type": "distribution",
+      "sha256": "eb29034540cf287679fbfba961b30c06ba90c189b8eb3f57d114db9d54a022de"
+    },
+    {
+      "path": "AGENTS.md",
+      "type": "distribution",
+      "sha256": "49a2addc7fa5f15be02300e33af10f6f352304e2ed56a8fbb366eeb0e81df694"
+    },
+    {
+      "path": "LICENSE",
+      "type": "distribution",
+      "sha256": "51e815d792c8e245519d22f63763756d18133ae0936b8b1aec3403102c4a690c"
+    },
+    {
+      "path": "NOTICE.md",
+      "type": "distribution",
+      "sha256": "f3f4d233cb6e69cb0c4362124285292646b41a1f38e82b97eded9d3f6c4a2ba6"
+    },
+    {
+      "path": "README.md",
+      "type": "distribution",
+      "sha256": "c0628a411a1104b2bf3007c5093c6b8ab1a5889a9a7d88f59d8ace82fe90876a"
+    },
+    {
+      "path": "runner-acceptance.md",
+      "type": "distribution",
+      "sha256": "5a83362c5ce8406196483d50e371b2c1df9e72cfed36daf5aec73a6b0c079681"
+    },
+    {
+      "path": "tools/check_public.py",
+      "type": "distribution",
+      "sha256": "47da432f7c3367760b123206a9f9b3742ec0fcf2824404fdbbe14580969c74e5"
+    }
+  ]
+}
