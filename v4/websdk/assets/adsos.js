@@ -86,44 +86,114 @@
     );
   }
 
+  var DEFAULT_TIMEOUT_MS = 8000;
+
+  async function collectProbeEvidence(config, ctx) {
+    var c = ctx || {};
+    var cfg = config || {};
+    var probeSessionId = c.probeSessionId || c.probe_session_id || cfg.probeSessionId || '';
+    var sealedEvidence = c.sealedEvidence || c.sealed_evidence || cfg.sealedEvidence || '';
+    if (probeSessionId && sealedEvidence) {
+      return { probe_session_id: String(probeSessionId), sealed_evidence: String(sealedEvidence) };
+    }
+    try {
+      var supplied = null;
+      if (typeof cfg.probeProvider === 'function') {
+        supplied = await cfg.probeProvider(c);
+      } else if (typeof globalThis !== 'undefined') {
+        var bridge = globalThis.__gvDetect || globalThis.gvDetect || globalThis.AdsOSProbe || null;
+        if (bridge && typeof bridge.getEvidence === 'function') {
+          supplied = await bridge.getEvidence();
+        } else if (bridge && typeof bridge.collect === 'function') {
+          supplied = await bridge.collect();
+        } else if (bridge && typeof bridge === 'object') {
+          supplied = bridge;
+        }
+      }
+      if (supplied && typeof supplied === 'object') {
+        probeSessionId = probeSessionId || supplied.probe_session_id || supplied.probeSessionId || supplied.session_id || supplied.sessionId || '';
+        sealedEvidence = sealedEvidence || supplied.sealed_evidence || supplied.sealedEvidence || supplied.evidence || '';
+      }
+    } catch (_) {
+      // Probe bridge failure must never break ad request flow; server enforces antifraud policy.
+    }
+    return {
+      probe_session_id: String(probeSessionId || ''),
+      sealed_evidence: String(sealedEvidence || ''),
+    };
+  }
+
   function createBrowserTransport(endpoint, options) {
     if (!endpoint) throw new Error('endpoint is required');
     var base = String(endpoint).replace(/\/$/, '');
     var fetchImpl = (options && options.fetchImpl) || (typeof fetch === 'function' ? fetch : null);
     var keepalive = Boolean(!options || options.keepalive !== false);
+    var defaultTimeoutMs = options && typeof options.timeoutMs === 'number' && options.timeoutMs > 0
+      ? options.timeoutMs
+      : DEFAULT_TIMEOUT_MS;
 
-    return async function send(path, payload, method) {
+    return async function send(path, payload, method, reqOptions) {
       if (!fetchImpl) return { ok: false, error: 'fetch_unavailable' };
       var url = path.indexOf('http') === 0 ? path : base + path;
       var httpMethod = method || (payload === undefined ? 'GET' : 'POST');
+      var timeoutMs = reqOptions && typeof reqOptions.timeoutMs === 'number' && reqOptions.timeoutMs > 0
+        ? reqOptions.timeoutMs
+        : defaultTimeoutMs;
+      var headers = Object.assign({}, (reqOptions && reqOptions.headers) || {});
       var init = {
         method: httpMethod,
-        headers: {},
+        headers: headers,
         keepalive: keepalive,
       };
       if (payload !== undefined && httpMethod !== 'GET') {
         init.headers['content-type'] = 'application/json';
         init.body = JSON.stringify(payload);
       }
-      var resp = await fetchImpl(url, init);
-      if (resp.status === 204) {
-        return { ok: true, status: 204, noFill: true, data: null };
+
+      var controller = typeof AbortController === 'function' ? new AbortController() : null;
+      var timer = null;
+      if (controller && timeoutMs > 0) {
+        init.signal = controller.signal;
+        timer = setTimeout(function () {
+          try {
+            controller.abort();
+          } catch (_) {
+            // ignore abort error
+          }
+        }, timeoutMs);
       }
-      var text = await resp.text();
-      var data = null;
-      if (text) {
-        try {
-          data = JSON.parse(text);
-        } catch (_) {
-          data = text;
+
+      try {
+        var resp = await fetchImpl(url, init);
+        if (resp.status === 204) {
+          return { ok: true, status: 204, noFill: true, data: null };
         }
+        var text = await resp.text();
+        var data = null;
+        if (text) {
+          try {
+            data = JSON.parse(text);
+          } catch (_) {
+            data = text;
+          }
+        }
+        return {
+          ok: resp.ok,
+          status: resp.status,
+          data: data,
+          error: resp.ok ? undefined : 'http_' + resp.status,
+        };
+      } catch (err) {
+        var isAbort = err && (err.name === 'AbortError' || (controller && controller.signal && controller.signal.aborted));
+        return {
+          ok: false,
+          status: 0,
+          data: null,
+          error: isAbort ? 'timeout' : 'network_error',
+        };
+      } finally {
+        if (timer) clearTimeout(timer);
       }
-      return {
-        ok: resp.ok,
-        status: resp.status,
-        data: data,
-        error: resp.ok ? undefined : 'http_' + resp.status,
-      };
     };
   }
 
@@ -286,7 +356,7 @@
     if (!config || !config.siteId || !config.zoneId) {
       throw new Error('siteId and zoneId are required');
     }
-    var send = transport || createBrowserTransport(config.endpoint);
+    var send = transport || createBrowserTransport(config.endpoint, { timeoutMs: config.timeoutMs, fetchImpl: config.fetchImpl });
     var session = {};
 
     async function fetchConfig() {
@@ -296,6 +366,7 @@
     async function requestAd(ctx) {
       var c = ctx || {};
       var requestId = c.requestId || randomId('req');
+      var probe = await collectProbeEvidence(config, c);
       var payload = {
         requestId: requestId,
         siteId: config.siteId,
@@ -309,16 +380,23 @@
         consent: normalizeConsent(c.consent || config.consent),
         userKey: c.userKey || '',
         sessionId: c.sessionId || '',
+        probe_session_id: probe.probe_session_id || undefined,
+        sealed_evidence: probe.sealed_evidence || undefined,
         presentation: c.presentation || '',
         format: c.format || '',
       };
-      var res = await send(SDK_PATHS.adRequest, payload, 'POST');
+      var reqHeaders = {};
+      if (probe.probe_session_id) reqHeaders['X-Adsos-Probe-Session'] = probe.probe_session_id;
+      if (probe.sealed_evidence) reqHeaders['X-Adsos-Sealed-Evidence'] = probe.sealed_evidence;
+      var res = await send(SDK_PATHS.adRequest, payload, 'POST', { headers: reqHeaders });
       if (res.ok && res.data && res.data.decision) {
         var d = res.data.decision;
         var trk = d.trackers || {};
         session = {
           requestId: d.requestId || requestId,
           decision: d,
+          probeSessionId: probe.probe_session_id || '',
+          sealedEvidence: probe.sealed_evidence || '',
           impProof: parseProofFromUrl(trk.impression || ''),
           viewProof: parseProofFromUrl(trk.viewability || ''),
           clickProof: parseProofFromUrl(trk.click || ''),
@@ -330,6 +408,10 @@
     }
 
     async function trackBatch(items) {
+      var probe = await collectProbeEvidence(config, {
+        probe_session_id: session.probeSessionId,
+        sealed_evidence: session.sealedEvidence,
+      });
       var events = (items || []).map(function (ev) {
         var proof =
           ev.event_type === 'viewability'
@@ -338,7 +420,7 @@
               ? session.clickProof
               : session.impProof;
         proof = proof || {};
-        return Object.assign(
+        var merged = Object.assign(
           {
             request_id: ev.request_id || session.requestId || proof.rid || '',
             exp: ev.exp || proof.exp || '',
@@ -346,8 +428,18 @@
           },
           ev
         );
+        if (!merged.probe_session_id && probe.probe_session_id) {
+          merged.probe_session_id = probe.probe_session_id;
+        }
+        if (!merged.sealed_evidence && probe.sealed_evidence) {
+          merged.sealed_evidence = probe.sealed_evidence;
+        }
+        return merged;
       });
-      return send(SDK_PATHS.eventsBatch, { events: events }, 'POST');
+      var reqHeaders = {};
+      if (probe.probe_session_id) reqHeaders['X-Adsos-Probe-Session'] = probe.probe_session_id;
+      if (probe.sealed_evidence) reqHeaders['X-Adsos-Sealed-Evidence'] = probe.sealed_evidence;
+      return send(SDK_PATHS.eventsBatch, { events: events }, 'POST', { headers: reqHeaders });
     }
 
     async function trackImpression(extra) {
@@ -446,9 +538,12 @@
   return {
     SDK_VERSION: SDK_VERSION,
     SDK_PATHS: SDK_PATHS,
+    DEFAULT_TIMEOUT_MS: DEFAULT_TIMEOUT_MS,
     AdsOS: AdsOS,
     createPublisherSdk: createPublisherSdk,
     createBrowserTransport: createBrowserTransport,
+    collectProbeEvidence: collectProbeEvidence,
+    parseProofFromUrl: parseProofFromUrl,
     normalizeConsent: normalizeConsent,
     observeContinuousViewability: observeContinuousViewability,
     renderAd: renderAd,

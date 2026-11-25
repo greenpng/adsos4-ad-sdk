@@ -49,6 +49,7 @@
   function parseVastXml(xml) {
     return {
       impression: extractTag(xml, 'Impression'),
+      error: extractTag(xml, 'Error'),
       duration: extractTag(xml, 'Duration'),
       mediaUrl: extractTag(xml, 'MediaFile'),
       clickThrough: extractTag(xml, 'ClickThrough'),
@@ -83,12 +84,23 @@
     function onEnded() {
       if (!interrupted) fire('complete');
     }
+    // MB-AD-07: use server-signed interrupt/error URLs directly without mutating signed query parameters.
     function interrupt() {
       if (interrupted || fired.complete) return;
       interrupted = true;
-      if (send && parsedVast.tracking && parsedVast.tracking.complete) {
-        var interruptUrl = parsedVast.tracking.complete.replace(/([?&])ev=complete/, '$1ev=interrupt');
+      var interruptUrl = parsedVast && parsedVast.tracking && parsedVast.tracking.interrupt;
+      if (send && interruptUrl) {
+        fired.interrupt = true;
         void send(interruptUrl, { method: 'GET', keepalive: true });
+      }
+    }
+    function onError() {
+      if (interrupted || fired.complete) return;
+      interrupted = true;
+      var errorUrl = (parsedVast && parsedVast.tracking && parsedVast.tracking.error) || (parsedVast && parsedVast.error) || (parsedVast && parsedVast.tracking && parsedVast.tracking.interrupt);
+      if (send && errorUrl) {
+        fired.error = true;
+        void send(errorUrl, { method: 'GET', keepalive: true });
       }
     }
 
@@ -96,17 +108,18 @@
       videoEl.addEventListener('play', onPlay);
       videoEl.addEventListener('timeupdate', onTimeUpdate);
       videoEl.addEventListener('ended', onEnded);
-      videoEl.addEventListener('error', interrupt);
+      videoEl.addEventListener('error', onError);
     }
 
     return {
       interrupt: interrupt,
+      error: onError,
       disconnect: function () {
         if (videoEl && typeof videoEl.removeEventListener === 'function') {
           videoEl.removeEventListener('play', onPlay);
           videoEl.removeEventListener('timeupdate', onTimeUpdate);
           videoEl.removeEventListener('ended', onEnded);
-          videoEl.removeEventListener('error', interrupt);
+          videoEl.removeEventListener('error', onError);
         }
       },
     };

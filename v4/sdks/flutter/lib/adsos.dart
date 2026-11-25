@@ -130,4 +130,78 @@ class AdsosClient {
       'sig': uri.queryParameters['sig'] ?? '',
     };
   }
+
+  Future<int> trackImpression(Map<String, dynamic> decision, {bool rendered = true}) async {
+    final trackers = decision['trackers'] as Map<String, dynamic>? ?? const {};
+    final proof = parseProof((trackers['impression'] ?? '') as String);
+    return postEventsBatch([
+      {
+        'request_id': proof['rid'],
+        'event_type': 'impression',
+        'exp': proof['exp'],
+        'sig': proof['sig'],
+        'rendered': rendered,
+      },
+    ]);
+  }
+
+  Future<int> trackViewability(
+    Map<String, dynamic> decision, {
+    required int visibleRatioBps,
+    required int continuousVisibleMs,
+    bool? pageVisible,
+  }) async {
+    final trackers = decision['trackers'] as Map<String, dynamic>? ?? const {};
+    final proof = parseProof((trackers['viewability'] ?? '') as String);
+    return postEventsBatch([
+      {
+        'request_id': proof['rid'],
+        'event_type': 'viewability',
+        'exp': proof['exp'],
+        'sig': proof['sig'],
+        'visible_ratio_bps': visibleRatioBps,
+        'continuous_visible_ms': continuousVisibleMs,
+        'page_visible': pageVisible ?? _foreground,
+        'occluded': false,
+      },
+    ]);
+  }
+
+  Future<int> releaseOnNoRender(Map<String, dynamic> decision, {String reason = 'no_render'}) async {
+    final trackers = decision['trackers'] as Map<String, dynamic>? ?? const {};
+    final proof = parseProof((trackers['impression'] ?? '') as String);
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    try {
+      final req = await client.postUrl(endpoint.replace(path: '/v1/reservations/release'));
+      req.headers.contentType = ContentType.json;
+      req.write(jsonEncode({
+        'request_id': proof['rid'],
+        'exp': proof['exp'],
+        'sig': proof['sig'],
+        'reason': reason,
+      }));
+      final resp = await req.close();
+      await resp.drain<void>();
+      return resp.statusCode;
+    } finally {
+      client.close();
+    }
+  }
+
+  Uri? resolveSafeLanding(Map<String, dynamic> decision) {
+    final deepLink = (decision['deepLinkUrl'] as String? ?? '').trim();
+    final landing = (decision['landingUrl'] as String? ?? '').trim();
+    final candidate = deepLink.isNotEmpty ? deepLink : landing;
+    final lower = candidate.toLowerCase();
+    if (lower.startsWith('javascript:') ||
+        lower.startsWith('data:') ||
+        lower.startsWith('vbscript:') ||
+        lower.startsWith('//')) {
+      if (landing.startsWith('https://') || landing.startsWith('http://')) {
+        return Uri.tryParse(landing);
+      }
+      return null;
+    }
+    return candidate.isEmpty ? null : Uri.tryParse(candidate);
+  }
 }

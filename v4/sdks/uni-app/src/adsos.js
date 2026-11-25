@@ -79,6 +79,51 @@ async function releaseOnNoRender(cfg, decision, reason) {
   });
 }
 
+async function trackImpression(cfg, decision, rendered) {
+  var proof = parseProof(decision.trackers.impression);
+  return postEventsBatch(cfg, [
+    {
+      request_id: proof.rid,
+      event_type: 'impression',
+      exp: proof.exp,
+      sig: proof.sig,
+      rendered: rendered !== false,
+    },
+  ]);
+}
+
+async function trackViewability(cfg, decision, visibleRatioBps, continuousVisibleMs, pageVisible) {
+  var proof = parseProof(decision.trackers.viewability);
+  return postEventsBatch(cfg, [
+    {
+      request_id: proof.rid,
+      event_type: 'viewability',
+      exp: proof.exp,
+      sig: proof.sig,
+      visible_ratio_bps: visibleRatioBps,
+      continuous_visible_ms: continuousVisibleMs || 0,
+      page_visible: pageVisible !== false,
+      occluded: false,
+    },
+  ]);
+}
+
+async function trackClick(cfg, decision, opts) {
+  var proof = parseProof(decision.trackers.click);
+  var o = opts || {};
+  return postEventsBatch(cfg, [
+    {
+      request_id: proof.rid,
+      event_type: 'click',
+      exp: proof.exp,
+      sig: proof.sig,
+      visible_ratio_bps: o.visibleRatioBps,
+      time_to_click_ms: o.timeToClickMs,
+      page_visible: o.pageVisible !== false,
+    },
+  ]);
+}
+
 function resolveSafeLanding(decision) {
   var candidate = String((decision && (decision.deepLinkUrl || decision.landingUrl)) || '').trim();
   var low = candidate.toLowerCase();
@@ -97,5 +142,8 @@ module.exports = {
   postEventsBatch: postEventsBatch,
   buildVastUrl: buildVastUrl,
   releaseOnNoRender: releaseOnNoRender,
+  trackImpression: trackImpression,
+  trackViewability: trackViewability,
+  trackClick: trackClick,
   resolveSafeLanding: resolveSafeLanding,
 };

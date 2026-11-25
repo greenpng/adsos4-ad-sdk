@@ -112,6 +112,60 @@ export async function releaseOnNoRender(cfg: AdsosRnConfig, decision: Decision, 
   return resp.status;
 }
 
+export async function trackImpression(cfg: AdsosRnConfig, decision: Decision, rendered = true): Promise<number> {
+  const proof = parseTrackerProof(decision.trackers.impression);
+  return postEventsBatch(cfg, [
+    {
+      request_id: proof.rid,
+      event_type: 'impression',
+      exp: proof.exp,
+      sig: proof.sig,
+      rendered,
+    },
+  ]);
+}
+
+export async function trackViewability(
+  cfg: AdsosRnConfig,
+  decision: Decision,
+  visibleRatioBps: number,
+  continuousVisibleMs: number,
+  pageVisible = true,
+): Promise<number> {
+  const proof = parseTrackerProof(decision.trackers.viewability);
+  return postEventsBatch(cfg, [
+    {
+      request_id: proof.rid,
+      event_type: 'viewability',
+      exp: proof.exp,
+      sig: proof.sig,
+      visible_ratio_bps: visibleRatioBps,
+      continuous_visible_ms: continuousVisibleMs,
+      page_visible: pageVisible,
+      occluded: false,
+    },
+  ]);
+}
+
+export async function trackClick(
+  cfg: AdsosRnConfig,
+  decision: Decision,
+  opts?: { visibleRatioBps?: number; timeToClickMs?: number; pageVisible?: boolean },
+): Promise<number> {
+  const proof = parseTrackerProof(decision.trackers.click);
+  return postEventsBatch(cfg, [
+    {
+      request_id: proof.rid,
+      event_type: 'click',
+      exp: proof.exp,
+      sig: proof.sig,
+      visible_ratio_bps: opts?.visibleRatioBps,
+      time_to_click_ms: opts?.timeToClickMs,
+      page_visible: opts?.pageVisible ?? true,
+    },
+  ]);
+}
+
 export function resolveSafeLanding(decision: Decision): string | null {
   const target = (decision.deepLinkUrl || decision.landingUrl || '').trim();
   const low = target.toLowerCase();

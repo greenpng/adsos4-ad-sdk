@@ -68,6 +68,73 @@ namespace Adsos.Sdk.Core
             return sb.ToString();
         }
 
+        public static string NewRequestId(string prefix = "unity")
+        {
+            var ms = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var rnd = Guid.NewGuid().ToString("N").Substring(0, 8);
+            return (string.IsNullOrEmpty(prefix) ? "unity" : prefix) + "_" + ms.ToString(CultureInfo.InvariantCulture) + "_" + rnd;
+        }
+
+        public static TrackerProof ParseProof(string trackerUrl)
+        {
+            var proof = new TrackerProof();
+            if (string.IsNullOrWhiteSpace(trackerUrl)) return proof;
+            int qIdx = trackerUrl.IndexOf('?');
+            if (qIdx < 0 || qIdx + 1 >= trackerUrl.Length) return proof;
+            var query = trackerUrl.Substring(qIdx + 1);
+            int hashIdx = query.IndexOf('#');
+            if (hashIdx >= 0) query = query.Substring(0, hashIdx);
+            foreach (var part in query.Split('&'))
+            {
+                int eq = part.IndexOf('=');
+                if (eq <= 0) continue;
+                var k = Uri.UnescapeDataString(part.Substring(0, eq));
+                var v = Uri.UnescapeDataString(part.Substring(eq + 1));
+                if (k == "rid") proof.rid = v;
+                else if (k == "exp") proof.exp = v;
+                else if (k == "sig") proof.sig = v;
+            }
+            return proof;
+        }
+
+        public static string BuildImpressionBatchBody(TrackerProof proof, bool rendered = true)
+        {
+            var sb = new StringBuilder("{\"events\":[{");
+            sb.Append("\"request_id\":\"").Append(JsonEscape(proof?.rid ?? "")).Append("\",");
+            sb.Append("\"event_type\":\"impression\",");
+            sb.Append("\"exp\":\"").Append(JsonEscape(proof?.exp ?? "")).Append("\",");
+            sb.Append("\"sig\":\"").Append(JsonEscape(proof?.sig ?? "")).Append("\",");
+            sb.Append("\"rendered\":").Append(rendered ? "true" : "false");
+            sb.Append("}]}");
+            return sb.ToString();
+        }
+
+        public static string BuildViewabilityBatchBody(TrackerProof proof, int visibleRatioBps, long continuousVisibleMs, bool pageVisible = true)
+        {
+            var sb = new StringBuilder("{\"events\":[{");
+            sb.Append("\"request_id\":\"").Append(JsonEscape(proof?.rid ?? "")).Append("\",");
+            sb.Append("\"event_type\":\"viewability\",");
+            sb.Append("\"exp\":\"").Append(JsonEscape(proof?.exp ?? "")).Append("\",");
+            sb.Append("\"sig\":\"").Append(JsonEscape(proof?.sig ?? "")).Append("\",");
+            sb.Append("\"visible_ratio_bps\":").Append(visibleRatioBps.ToString(CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"continuous_visible_ms\":").Append(continuousVisibleMs.ToString(CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"page_visible\":").Append(pageVisible ? "true" : "false").Append(",");
+            sb.Append("\"occluded\":false");
+            sb.Append("}]}");
+            return sb.ToString();
+        }
+
+        public static string BuildReleaseBody(TrackerProof proof, string reason = "no_render")
+        {
+            var sb = new StringBuilder("{");
+            sb.Append("\"request_id\":\"").Append(JsonEscape(proof?.rid ?? "")).Append("\",");
+            sb.Append("\"exp\":\"").Append(JsonEscape(proof?.exp ?? "")).Append("\",");
+            sb.Append("\"sig\":\"").Append(JsonEscape(proof?.sig ?? "")).Append("\",");
+            sb.Append("\"reason\":\"").Append(JsonEscape(string.IsNullOrEmpty(reason) ? "no_render" : reason)).Append("\"");
+            sb.Append("}");
+            return sb.ToString();
+        }
+
         public static string BuildVastUrl(string endpoint, string siteId, string zoneId, string placement = "rewarded")
         {
             return endpoint.TrimEnd('/') + PathVast +
@@ -123,5 +190,12 @@ namespace Adsos.Sdk.Core
         public string[] purposeConsents;
         public bool withdrawn;
         public bool denied;
+    }
+
+    public sealed class TrackerProof
+    {
+        public string rid = "";
+        public string exp = "";
+        public string sig = "";
     }
 }

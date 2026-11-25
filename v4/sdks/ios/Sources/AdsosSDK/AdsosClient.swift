@@ -159,6 +159,54 @@ public final class AdsosClient {
         return comp?.url
     }
 
+    public func parseProof(_ trackerURL: String) -> (rid: String, exp: String, sig: String) {
+        guard let comp = URLComponents(string: trackerURL), let items = comp.queryItems else {
+            return ("", "", "")
+        }
+        let lookup = Dictionary(uniqueKeysWithValues: items.map { ($0.name, $0.value ?? "") })
+        return (lookup["rid"] ?? "", lookup["exp"] ?? "", lookup["sig"] ?? "")
+    }
+
+    public func trackImpression(_ decision: Decision, rendered: Bool = true) async throws -> Int {
+        let proof = parseProof(decision.trackers.impression)
+        return try await postEventsBatch([[
+            "request_id": proof.rid,
+            "event_type": "impression",
+            "exp": proof.exp,
+            "sig": proof.sig,
+            "rendered": rendered,
+        ]])
+    }
+
+    public func trackViewability(_ decision: Decision, visibleRatioBps: Int, continuousVisibleMs: Int, pageVisible: Bool? = nil) async throws -> Int {
+        let proof = parseProof(decision.trackers.viewability)
+        return try await postEventsBatch([[
+            "request_id": proof.rid,
+            "event_type": "viewability",
+            "exp": proof.exp,
+            "sig": proof.sig,
+            "visible_ratio_bps": visibleRatioBps,
+            "continuous_visible_ms": continuousVisibleMs,
+            "page_visible": pageVisible ?? isForeground,
+            "occluded": false,
+        ]])
+    }
+
+    public func releaseOnNoRender(_ decision: Decision, reason: String = "no_render") async throws -> Int {
+        let proof = parseProof(decision.trackers.impression)
+        var req = URLRequest(url: endpoint.appendingPathComponent("/v1/reservations/release"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "request_id": proof.rid,
+            "exp": proof.exp,
+            "sig": proof.sig,
+            "reason": reason,
+        ])
+        let (_, response) = try await session.data(for: req)
+        return (response as? HTTPURLResponse)?.statusCode ?? 0
+    }
+
     public func resolveSafeLanding(_ decision: Decision) -> URL? {
         let candidate = decision.deepLinkUrl ?? decision.landingUrl ?? ""
         let lower = candidate.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
