@@ -43,10 +43,13 @@ def check(root):
             origin = item["source_path"]
             if publication["kind"] == "agent-install":
                 permitted = origin == "installer/scripts/node.sh"
+                if not permitted or rel != "legacy-v3/" + origin:
+                    errors.append("private source outside approved projection: " + rel)
             else:
-                permitted = origin.startswith(("modules/ad-suite/sdk/", "modules/ad-suite/web/sdk/"))
-            if not permitted or rel != "legacy-v3/" + origin:
-                errors.append("private source outside approved projection: " + rel)
+                v3_ok = origin.startswith(("modules/ad-suite/sdk/", "modules/ad-suite/web/sdk/")) and rel == "legacy-v3/" + origin
+                v4_ok = origin.startswith(("src/sdks/", "src/websdk/assets/")) and rel == "v4/" + origin[len("src/"):]
+                if not (v3_ok or v4_ok):
+                    errors.append("private source outside approved projection: " + rel)
         elif item["type"] != "distribution" or rel not in distribution:
             errors.append("unapproved distribution file: " + rel)
     actual = {p.relative_to(root).as_posix() for p in root.rglob("*")

@@ -1,0 +1,101 @@
+// AdsOS 4.0 uni-app host SDK — dependency-free JS targeting /v1/ad/request,
+// /v1/events/batch, /v1/vast, /v1/vast/event, /v1/reservations/release.
+'use strict';
+
+function newRequestId(prefix, now) {
+  var rand = Math.random().toString(36).slice(2, 10);
+  return (prefix || 'uni') + '_' + now.toString(36) + '_' + rand;
+}
+
+function buildPayload(cfg, input, now) {
+  return {
+    requestId: newRequestId(cfg.requestIdPrefix || 'uni', now),
+    siteId: input.siteId,
+    zoneId: input.zoneId,
+    publisherId: input.publisherId || '',
+    userKey: input.userKey || '',
+    sessionId: input.sessionId || '',
+    device: input.device || { type: 'mobile' },
+    geo: input.geo || {},
+    consent: input.consent || { region: 'NONE' },
+    keywords: input.keywords || [],
+  };
+}
+
+function parseProof(trackerUrl) {
+  var u = new URL(trackerUrl, 'https://adsos.invalid');
+  return {
+    rid: u.searchParams.get('rid') || '',
+    exp: u.searchParams.get('exp') || '',
+    sig: u.searchParams.get('sig') || '',
+  };
+}
+
+function parseDecision(status, body) {
+  if (status === 204) return { filled: false };
+  if (status !== 200) throw new Error('ad request failed: HTTP ' + status);
+  var parsed = typeof body === 'string' ? JSON.parse(body) : body;
+  var decision = parsed && parsed.decision;
+  if (!decision || !decision.trackers || !decision.trackers.click) {
+    throw new Error('malformed decision');
+  }
+  return { filled: true, decision: decision };
+}
+
+async function requestAd(cfg, input) {
+  var base = String(cfg.endpoint).replace(/\/$/, '');
+  var now = (cfg.now || Date.now)();
+  var payload = buildPayload(cfg, input, now);
+  var resp = await cfg.request({
+    url: base + '/v1/ad/request',
+    method: 'POST',
+    body: payload,
+  });
+  return parseDecision(resp.status, resp.body);
+}
+
+async function postEventsBatch(cfg, events) {
+  var base = String(cfg.endpoint).replace(/\/$/, '');
+  return cfg.request({
+    url: base + '/v1/events/batch',
+    method: 'POST',
+    body: { events: events },
+  });
+}
+
+function buildVastUrl(cfg, siteId, zoneId, placement) {
+  var base = String(cfg.endpoint).replace(/\/$/, '');
+  var q = new URLSearchParams({ site: siteId, zone: zoneId, placement: placement || 'in_stream' });
+  return base + '/v1/vast?' + q.toString();
+}
+
+async function releaseOnNoRender(cfg, decision, reason) {
+  var base = String(cfg.endpoint).replace(/\/$/, '');
+  var proof = parseProof(decision.trackers.impression);
+  return cfg.request({
+    url: base + '/v1/reservations/release',
+    method: 'POST',
+    body: { request_id: proof.rid, exp: proof.exp, sig: proof.sig, reason: reason || 'no_render' },
+  });
+}
+
+function resolveSafeLanding(decision) {
+  var candidate = String((decision && (decision.deepLinkUrl || decision.landingUrl)) || '').trim();
+  var low = candidate.toLowerCase();
+  if (low.indexOf('javascript:') === 0 || low.indexOf('data:') === 0 || low.indexOf('vbscript:') === 0 || low.indexOf('//') === 0) {
+    var fb = String((decision && decision.landingUrl) || '').trim();
+    return fb.indexOf('https://') === 0 || fb.indexOf('http://') === 0 ? fb : null;
+  }
+  return candidate || null;
+}
+
+module.exports = {
+  buildPayload: buildPayload,
+  parseProof: parseProof,
+  parseDecision: parseDecision,
+  requestAd: requestAd,
+  postEventsBatch: postEventsBatch,
+  buildVastUrl: buildVastUrl,
+  releaseOnNoRender: releaseOnNoRender,
+  resolveSafeLanding: resolveSafeLanding,
+};

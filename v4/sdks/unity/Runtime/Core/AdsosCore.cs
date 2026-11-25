@@ -1,0 +1,127 @@
+using System;
+using System.Globalization;
+using System.Text;
+
+namespace Adsos.Sdk.Core
+{
+    /// <summary>
+    /// AdsOS 4.0 Unity pure engine-free SDK core.
+    /// Targets 4.0 endpoints: /v1/ad/request, /v1/events/batch, /v1/vast, /v1/vast/event,
+    /// /v1/reservations/release with server-signed tracker proofs (rid, exp, sig),
+    /// strict consent propagation, and guarded deep-link fallback.
+    /// </summary>
+    public static class AdsosCore
+    {
+        public const string PathAdRequest = "/v1/ad/request";
+        public const string PathEventsBatch = "/v1/events/batch";
+        public const string PathVast = "/v1/vast";
+        public const string PathVastEvent = "/v1/vast/event";
+        public const string PathReservationRelease = "/v1/reservations/release";
+
+        public static string BuildRequestBody(
+            string requestId, string siteId, string zoneId, string publisherId,
+            string deviceType, string language, int? screenWidth, int? screenHeight,
+            string geoCountry, ConsentData consent, string[] keywords, string userKey)
+        {
+            var sb = new StringBuilder("{");
+            sb.Append("\"requestId\":\"").Append(JsonEscape(requestId)).Append("\",");
+            sb.Append("\"siteId\":\"").Append(JsonEscape(siteId)).Append("\",");
+            sb.Append("\"zoneId\":\"").Append(JsonEscape(zoneId)).Append("\",");
+            if (!string.IsNullOrEmpty(publisherId))
+                sb.Append("\"publisherId\":\"").Append(JsonEscape(publisherId)).Append("\",");
+            if (!string.IsNullOrEmpty(userKey))
+                sb.Append("\"userKey\":\"").Append(JsonEscape(userKey)).Append("\",");
+            sb.Append("\"device\":{\"type\":\"").Append(JsonEscape(deviceType ?? "mobile")).Append("\"");
+            if (!string.IsNullOrEmpty(language))
+                sb.Append(",\"language\":\"").Append(JsonEscape(language)).Append("\"");
+            if (screenWidth.HasValue)
+                sb.Append(",\"width\":").Append(screenWidth.Value.ToString(CultureInfo.InvariantCulture));
+            if (screenHeight.HasValue)
+                sb.Append(",\"height\":").Append(screenHeight.Value.ToString(CultureInfo.InvariantCulture));
+            sb.Append("},");
+            sb.Append("\"geo\":{\"country\":\"").Append(JsonEscape(geoCountry ?? "")).Append("\"},");
+            sb.Append("\"consent\":").Append(BuildConsentJson(consent));
+            if (keywords != null && keywords.Length > 0)
+            {
+                sb.Append(",\"keywords\":[");
+                for (int i = 0; i < keywords.Length; i++)
+                {
+                    if (i > 0) sb.Append(",");
+                    sb.Append("\"").Append(JsonEscape(keywords[i])).Append("\"");
+                }
+                sb.Append("]");
+            }
+            sb.Append("}");
+            return sb.ToString();
+        }
+
+        public static string BuildConsentJson(ConsentData c)
+        {
+            var sb = new StringBuilder("{");
+            sb.Append("\"region\":\"").Append(JsonEscape(c?.region ?? "NONE")).Append("\"");
+            if (!string.IsNullOrEmpty(c?.tcf)) sb.Append(",\"tcf\":\"").Append(JsonEscape(c.tcf)).Append("\"");
+            if (!string.IsNullOrEmpty(c?.gpp)) sb.Append(",\"gpp\":\"").Append(JsonEscape(c.gpp)).Append("\"");
+            if (!string.IsNullOrEmpty(c?.ccpa)) sb.Append(",\"ccpa\":\"").Append(JsonEscape(c.ccpa)).Append("\"");
+            sb.Append(",\"withdrawn\":").Append((c != null && c.withdrawn) ? "true" : "false");
+            sb.Append(",\"denied\":").Append((c != null && c.denied) ? "true" : "false");
+            sb.Append("}");
+            return sb.ToString();
+        }
+
+        public static string BuildVastUrl(string endpoint, string siteId, string zoneId, string placement = "rewarded")
+        {
+            return endpoint.TrimEnd('/') + PathVast +
+                   "?site=" + Uri.EscapeDataString(siteId ?? "") +
+                   "&zone=" + Uri.EscapeDataString(zoneId ?? "") +
+                   "&placement=" + Uri.EscapeDataString(placement ?? "rewarded");
+        }
+
+        public static string ResolveSafeLanding(string deepLinkUrl, string landingUrl)
+        {
+            var candidate = !string.IsNullOrWhiteSpace(deepLinkUrl) ? deepLinkUrl.Trim() : (landingUrl ?? "").Trim();
+            var low = candidate.ToLowerInvariant();
+            if (low.StartsWith("javascript:") || low.StartsWith("data:") || low.StartsWith("vbscript:") || low.StartsWith("//"))
+            {
+                if (!string.IsNullOrWhiteSpace(landingUrl) &&
+                    (landingUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                     landingUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)))
+                    return landingUrl.Trim();
+                return null;
+            }
+            return string.IsNullOrWhiteSpace(candidate) ? null : candidate;
+        }
+
+        public static string JsonEscape(string s)
+        {
+            if (s == null) return "";
+            var sb = new StringBuilder(s.Length + 8);
+            foreach (var ch in s)
+            {
+                switch (ch)
+                {
+                    case '"': sb.Append("\\\""); break;
+                    case '\\': sb.Append("\\\\"); break;
+                    case '\n': sb.Append("\\n"); break;
+                    case '\r': sb.Append("\\r"); break;
+                    case '\t': sb.Append("\\t"); break;
+                    default:
+                        if (ch < ' ') sb.Append("\\u").Append(((int)ch).ToString("x4"));
+                        else sb.Append(ch);
+                        break;
+                }
+            }
+            return sb.ToString();
+        }
+    }
+
+    public sealed class ConsentData
+    {
+        public string region;
+        public string tcf;
+        public string gpp;
+        public string ccpa;
+        public string[] purposeConsents;
+        public bool withdrawn;
+        public bool denied;
+    }
+}

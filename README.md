@@ -1,8 +1,8 @@
 # AdsOS 4.0 广告展示 SDK 与 Runner
 
-> 状态：客户端来源投影已准备，4.0兼容与远程Runner未执行 | 更新：2026-11-14
+> 状态：4.0 客户端/Web SDK 资产与 3.0 历史来源投影已准备，CI 检查不替代真实宿主与广告联调验收 | 更新：2026-11-25
 
-只包含六目标客户端SDK（Android、iOS、Flutter、React Native、uni-app、Unity）、网页SDK/Prebid源码及客户端测试参考，不包含广告投放服务端、账本、风控、运行配置或密钥。
+只包含 AdsOS 4.0 六目标客户端 SDK 与网页 SDK/Prebid/VAST 源码（位于 `v4/sdks/` 与 `v4/websdk/assets/`，从 `ad-display` 审定提交投影）及 3.0 历史参考（`legacy-v3/`），不包含广告投放服务端、账本、风控、运行配置或密钥。
 
 源码按原路径位于legacy-v3/modules/ad-suite/sdk和legacy-v3/modules/ad-suite/web/sdk。保留原客户端MIT LICENSE与NOTICE；原README中的旧CI状态、公开仓库和3.0接口仅为历史，不是本仓或4.0验收结果。
 

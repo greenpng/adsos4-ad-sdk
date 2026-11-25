@@ -1,0 +1,86 @@
+{
+  "schema_version": "adsos4.sdks-manifest.v1",
+  "target_api_version": "4.0.0",
+  "legacy_v3_runtime_dependency": false,
+  "required_endpoints": [
+    "/v1/ad/request",
+    "/v1/events/batch",
+    "/v1/vast",
+    "/v1/vast/event",
+    "/v1/reservations/release"
+  ],
+  "contract_vectors": {
+    "signed_tracker_query_params": ["rid", "exp", "sig"],
+    "consent_fields": ["region", "tcf", "gpp", "ccpa", "purposeConsents", "withdrawn", "denied"],
+    "vast_placements": ["in_stream", "out_stream", "in_banner", "rewarded"],
+    "blocked_redirect_schemes": ["javascript:", "data:", "vbscript:", "//"]
+  },
+  "sdks": [
+    {
+      "id": "android",
+      "language": "kotlin",
+      "entry_files": [
+        "android/src/main/java/io/adsos/sdk/AdsosClient.kt",
+        "android/src/main/java/io/adsos/sdk/AdsosBannerView.kt"
+      ],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+      "local_build_status": "SKIP",
+      "local_build_reason": "Android SDK / Gradle toolchain not installed on this Linux build host; validated via Go contract & wire compliance suite"
+    },
+    {
+      "id": "ios",
+      "language": "swift",
+      "entry_files": [
+        "ios/Package.swift",
+        "ios/Sources/AdsosSDK/AdsosClient.swift"
+      ],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast"],
+      "local_build_status": "SKIP",
+      "local_build_reason": "Xcode / Swift toolchain unavailable on Linux build host; validated via Go contract & wire compliance suite"
+    },
+    {
+      "id": "flutter",
+      "language": "dart",
+      "entry_files": [
+        "flutter/pubspec.yaml",
+        "flutter/lib/adsos.dart"
+      ],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast"],
+      "local_build_status": "SKIP",
+      "local_build_reason": "Flutter / Dart SDK not installed on this Linux build host; validated via Go contract & wire compliance suite"
+    },
+    {
+      "id": "react-native",
+      "language": "typescript",
+      "entry_files": [
+        "react-native/package.json",
+        "react-native/src/index.ts"
+      ],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+      "local_build_status": "VERIFIED_CONTRACT",
+      "local_build_reason": "Node 22 available locally; validated against live ad-display Go test server via contract tests"
+    },
+    {
+      "id": "uni-app",
+      "language": "javascript",
+      "entry_files": [
+        "uni-app/manifest.json",
+        "uni-app/src/adsos.js"
+      ],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+      "local_build_status": "VERIFIED_RUNTIME_NODE",
+      "local_build_reason": "Executed directly under Node 22 against live ad-display Go HTTP server in automated tests"
+    },
+    {
+      "id": "unity",
+      "language": "csharp",
+      "entry_files": [
+        "unity/package.json",
+        "unity/Runtime/Core/AdsosCore.cs"
+      ],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/vast/event", "/v1/reservations/release"],
+      "local_build_status": "SKIP",
+      "local_build_reason": ".NET SDK / Unity Editor not installed on this Linux build host; validated via Go contract & wire compliance suite"
+    }
+  ]
+}
