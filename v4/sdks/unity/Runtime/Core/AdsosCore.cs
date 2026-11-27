@@ -18,6 +18,30 @@ namespace Adsos.Sdk.Core
         public const string PathVastEvent = "/v1/vast/event";
         public const string PathReservationRelease = "/v1/reservations/release";
 
+        public static string BuildConsentJson(ConsentData c)
+        {
+            var sb = new StringBuilder("{");
+            sb.Append("\"region\":\"").Append(JsonEscape(c?.region ?? "NONE")).Append("\"");
+            if (!string.IsNullOrEmpty(c?.tcf)) sb.Append(",\"tcf\":\"").Append(JsonEscape(c.tcf)).Append("\"");
+            if (!string.IsNullOrEmpty(c?.gpp)) sb.Append(",\"gpp\":\"").Append(JsonEscape(c.gpp)).Append("\"");
+            if (!string.IsNullOrEmpty(c?.ccpa)) sb.Append(",\"ccpa\":\"").Append(JsonEscape(c.ccpa)).Append("\"");
+            if (c?.purposeConsents != null && c.purposeConsents.Length > 0)
+            {
+                const string purposeField = "purposeConsents";
+                sb.Append(",\"").Append(purposeField).Append("\":[");
+                for (int i = 0; i < c.purposeConsents.Length; i++)
+                {
+                    if (i > 0) sb.Append(",");
+                    sb.Append("\"").Append(JsonEscape(c.purposeConsents[i])).Append("\"");
+                }
+                sb.Append("]");
+            }
+            sb.Append(",\"withdrawn\":").Append((c != null && c.withdrawn) ? "true" : "false");
+            sb.Append(",\"denied\":").Append((c != null && c.denied) ? "true" : "false");
+            sb.Append("}");
+            return sb.ToString();
+        }
+
         public static string BuildRequestBody(
             string requestId, string siteId, string zoneId, string publisherId,
             string deviceType, string language, int? screenWidth, int? screenHeight,
@@ -51,19 +75,6 @@ namespace Adsos.Sdk.Core
                 }
                 sb.Append("]");
             }
-            sb.Append("}");
-            return sb.ToString();
-        }
-
-        public static string BuildConsentJson(ConsentData c)
-        {
-            var sb = new StringBuilder("{");
-            sb.Append("\"region\":\"").Append(JsonEscape(c?.region ?? "NONE")).Append("\"");
-            if (!string.IsNullOrEmpty(c?.tcf)) sb.Append(",\"tcf\":\"").Append(JsonEscape(c.tcf)).Append("\"");
-            if (!string.IsNullOrEmpty(c?.gpp)) sb.Append(",\"gpp\":\"").Append(JsonEscape(c.gpp)).Append("\"");
-            if (!string.IsNullOrEmpty(c?.ccpa)) sb.Append(",\"ccpa\":\"").Append(JsonEscape(c.ccpa)).Append("\"");
-            sb.Append(",\"withdrawn\":").Append((c != null && c.withdrawn) ? "true" : "false");
-            sb.Append(",\"denied\":").Append((c != null && c.denied) ? "true" : "false");
             sb.Append("}");
             return sb.ToString();
         }
