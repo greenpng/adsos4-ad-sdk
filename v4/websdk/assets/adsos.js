@@ -278,8 +278,14 @@
     var opts = options || {};
     var threshold = typeof opts.threshold === 'number' ? opts.threshold : 0.5;
     var minVisibleMs = typeof opts.minVisibleMs === 'number' ? opts.minVisibleMs : 1000;
+    // Small safety margin absorbs setTimeout timer clamping and Phase-1/2 RTT skew
+    // so server-anchored elapsedMs and client continuous_visible_ms both clear minVisibleMs.
+    var marginMs = typeof opts.clockMarginMs === 'number' ? Math.max(0, opts.clockMarginMs) : (minVisibleMs >= 500 ? 50 : 0);
+    var targetMs = minVisibleMs + marginMs;
     var continuousStart = null;
     var anchored = false;
+    var anchorPending = false;
+    var anchorAckAt = null;
     var done = false;
     var lastRatio = 0;
     var timer = null;
@@ -295,6 +301,12 @@
       }
     }
 
+    function onAnchorSettled() {
+      anchorPending = false;
+      anchorAckAt = Date.now();
+      evaluate();
+    }
+
     function evaluate() {
       if (done) return;
       if (lastRatio >= threshold && pageVisible()) {
@@ -303,18 +315,35 @@
           if (!anchored) {
             anchored = true;
             if (callbacks && typeof callbacks.onFirstViewable === 'function') {
-              callbacks.onFirstViewable(Math.round(lastRatio * 10000));
+              var anchorRes = callbacks.onFirstViewable(Math.round(lastRatio * 10000));
+              if (anchorRes && typeof anchorRes.then === 'function') {
+                anchorPending = true;
+                anchorRes.then(onAnchorSettled, onAnchorSettled);
+              } else {
+                anchorAckAt = Date.now();
+              }
+            } else {
+              anchorAckAt = Date.now();
             }
           }
         }
+        if (anchorPending) return;
         if (!timer) {
-          var remaining = Math.max(0, minVisibleMs - (Date.now() - continuousStart));
+          var baseStart = anchorAckAt !== null && anchorAckAt > continuousStart ? anchorAckAt : continuousStart;
+          var remaining = Math.max(0, targetMs - (Date.now() - baseStart));
           timer = setTimeout(function () {
-            if (done) return;
-            if (lastRatio >= threshold && pageVisible()) {
+            timer = null;
+            if (done || anchorPending) return;
+            if (lastRatio >= threshold && pageVisible() && continuousStart !== null) {
+              var now = Date.now();
+              var curBase = anchorAckAt !== null && anchorAckAt > continuousStart ? anchorAckAt : continuousStart;
+              if (now - curBase < targetMs) {
+                evaluate();
+                return;
+              }
               done = true;
               observer.disconnect();
-              var elapsed = Date.now() - continuousStart;
+              var elapsed = now - continuousStart;
               if (callbacks && typeof callbacks.onViewable === 'function') {
                 callbacks.onViewable(Math.round(lastRatio * 10000), elapsed);
               }
@@ -522,13 +551,18 @@
         slot.setAttribute('data-filled', '1');
         slot.setAttribute('data-campaign-id', d.campaignId || '');
         void sdk.trackImpression();
+        var area = (d.width || 300) * (d.height || 250);
+        var isVideo = d.kind === 'video';
         observeContinuousViewability(slot, {
           onFirstViewable: function (ratioBps) {
-            void sdk.trackViewability(ratioBps, 0);
+            return sdk.trackViewability(ratioBps, 0);
           },
           onViewable: function (ratioBps, elapsedMs) {
-            void sdk.trackViewability(ratioBps, elapsedMs);
+            return sdk.trackViewability(ratioBps, elapsedMs);
           },
+        }, {
+          threshold: area >= 242500 ? 0.3 : 0.5,
+          minVisibleMs: isVideo ? 2000 : 1000,
         });
         return res;
       });
