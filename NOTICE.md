@@ -17,3 +17,9 @@ AdsOS 六目标客户端 SDK（Android / iOS / Flutter / React Native / uni-app 
   VoidZero/Vitest 贡献者）。许可文本以各包分发的 LICENSE 为准。
 - 工具链候选版本（Android Gradle/AGP、Swift、Dart、Unity Editor）在
   Q-127 冻结前为登记的候选值，不构成已冻结的平台支持承诺。
+
+## 第三方数据与归属声明（服务端地理定位，如适用）
+
+与本 SDK 配合使用的 AdsOS 广告展示服务端在启用服务端 IP 地理定位时采用 DB-IP Lite 数据库，按 Creative Commons Attribution 4.0 International (CC-BY-4.0, https://creativecommons.org/licenses/by/4.0/) 许可使用；本公开客户端 SDK 仓库不包含 GeoIP 数据库文件。
+
+IP Geolocation by DB-IP (https://db-ip.com)
