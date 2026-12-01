@@ -23,7 +23,9 @@ class AdsosClient(
         val region: String = "NONE",
         val tcf: String? = null,
         val gpp: String? = null,
+        val gppSid: String? = null,
         val ccpa: String? = null,
+        val gpc: Boolean = false,
         val purposeConsents: List<String>? = null,
         val withdrawn: Boolean = false,
         val denied: Boolean = false,
@@ -90,6 +92,7 @@ class AdsosClient(
             input.presentation?.let { put("presentation", it) }
             put("device", JSONObject().apply {
                 put("type", input.deviceType)
+                put("os", "android")
                 input.language?.let { put("language", it) }
                 input.width?.let { put("width", it) }
                 input.height?.let { put("height", it) }
@@ -101,7 +104,9 @@ class AdsosClient(
                 put("region", input.consent.region)
                 input.consent.tcf?.let { put("tcf", it) }
                 input.consent.gpp?.let { put("gpp", it) }
+                input.consent.gppSid?.let { put("gppSid", it) }
                 input.consent.ccpa?.let { put("ccpa", it) }
+                if (input.consent.gpc) put("gpc", true)
                 if (!input.consent.purposeConsents.isNullOrEmpty()) {
                     put("purposeConsents", JSONArray(input.consent.purposeConsents))
                 }

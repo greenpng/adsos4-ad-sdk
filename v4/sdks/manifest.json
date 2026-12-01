@@ -84,7 +84,8 @@
         "unity/package.json",
         "unity/Runtime/AdsosSDK.asmdef",
         "unity/Runtime/Core/AdsosCore.cs",
-        "unity/Runtime/AdsosClient.cs"
+        "unity/Runtime/AdsosClient.cs",
+        "unity/Runtime/AdsosBannerView.cs"
       ],
       "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/vast/event", "/v1/reservations/release"],
       "local_build_status": "SKIP",

@@ -21,7 +21,9 @@ class AdsosClient {
     String region, {
     String? tcf,
     String? gpp,
+    String? gppSid,
     String? ccpa,
+    bool gpc = false,
     List<String>? purposeConsents,
     bool withdrawn = false,
     bool denied = false,
@@ -33,7 +35,9 @@ class AdsosClient {
     };
     if (tcf != null) c['tcf'] = tcf;
     if (gpp != null) c['gpp'] = gpp;
+    if (gppSid != null) c['gppSid'] = gppSid;
     if (ccpa != null) c['ccpa'] = ccpa;
+    if (gpc) c['gpc'] = true;
     if (purposeConsents != null) c['purposeConsents'] = purposeConsents;
     return c;
   }
@@ -63,6 +67,7 @@ class AdsosClient {
       if (sessionId != null) 'sessionId': sessionId,
       'device': {
         'type': deviceType,
+        'os': Platform.operatingSystem,
         if (language != null) 'language': language,
         if (width != null) 'width': width,
         if (height != null) 'height': height,

@@ -6,7 +6,9 @@ export interface ConsentSignal {
   region: 'GDPR' | 'GPP' | 'CCPA' | 'PIPL' | 'NONE';
   tcf?: string;
   gpp?: string;
+  gppSid?: string | number[];
   ccpa?: string;
+  gpc?: boolean;
   purposeConsents?: string[];
   withdrawn?: boolean;
   denied?: boolean;
@@ -18,7 +20,7 @@ export interface AdRequestInput {
   publisherId?: string;
   userKey?: string;
   sessionId?: string;
-  device: { type: 'mobile' | 'tablet'; language?: string; width?: number; height?: number };
+  device: { type: 'mobile' | 'tablet'; os?: string; language?: string; width?: number; height?: number };
   geo?: { country?: string };
   consent: ConsentSignal;
   keywords?: string[];
@@ -35,9 +37,29 @@ export interface Decision {
   height: number;
   kind: string;
   html?: string;
+  imageUrl?: string;
+  title?: string;
   trackers: { impression: string; viewability: string; click: string };
   landingUrl?: string;
   deepLinkUrl?: string;
+}
+
+export function computeRectVisibilityBps(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  winW: number,
+  winH: number,
+): number {
+  if (w <= 0 || h <= 0 || winW <= 0 || winH <= 0) return 0;
+  const ix0 = Math.max(0, x);
+  const iy0 = Math.max(0, y);
+  const ix1 = Math.min(winW, x + w);
+  const iy1 = Math.min(winH, y + h);
+  if (ix1 <= ix0 || iy1 <= iy0) return 0;
+  const vis = (ix1 - ix0) * (iy1 - iy0);
+  return Math.max(0, Math.min(10000, Math.round((vis / (w * h)) * 10000)));
 }
 
 export interface AdsosRnConfig {
@@ -70,9 +92,12 @@ export async function requestAd(cfg: AdsosRnConfig, input: AdRequestInput): Prom
       publisherId: input.publisherId,
       userKey: input.userKey,
       sessionId: input.sessionId,
-      device: input.device,
+      device: { os: 'react-native', ...input.device },
       geo: input.geo ?? {},
-      consent: input.consent,
+      consent: {
+        ...input.consent,
+        gppSid: Array.isArray(input.consent.gppSid) ? input.consent.gppSid.join(',') : input.consent.gppSid,
+      },
       keywords: input.keywords,
     }),
   });

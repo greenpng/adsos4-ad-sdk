@@ -9,18 +9,23 @@ public final class AdsosClient {
         public var region: String
         public var tcf: String?
         public var gpp: String?
+        public var gppSid: String?
         public var ccpa: String?
+        public var gpc: Bool?
         public var purposeConsents: [String]?
         public var withdrawn: Bool
         public var denied: Bool
 
         public init(region: String = "NONE", tcf: String? = nil, gpp: String? = nil,
-                    ccpa: String? = nil, purposeConsents: [String]? = nil,
+                    gppSid: String? = nil, ccpa: String? = nil, gpc: Bool? = nil,
+                    purposeConsents: [String]? = nil,
                     withdrawn: Bool = false, denied: Bool = false) {
             self.region = region
             self.tcf = tcf
             self.gpp = gpp
+            self.gppSid = gppSid
             self.ccpa = ccpa
+            self.gpc = gpc
             self.purposeConsents = purposeConsents
             self.withdrawn = withdrawn
             self.denied = denied
@@ -104,7 +109,7 @@ public final class AdsosClient {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let requestId = "ios_\(String(now, radix: 36))_\(UUID().uuidString.prefix(8))"
 
-        struct Device: Codable { let type: String; var language: String?; var width: Int?; var height: Int? }
+        struct Device: Codable { let type: String; var os: String = "ios"; var language: String?; var width: Int?; var height: Int? }
         struct Geo: Codable { var country: String? }
         struct Body: Codable {
             let requestId: String

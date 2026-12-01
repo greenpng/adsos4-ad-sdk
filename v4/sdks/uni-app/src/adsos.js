@@ -7,7 +7,24 @@ function newRequestId(prefix, now) {
   return (prefix || 'uni') + '_' + now.toString(36) + '_' + rand;
 }
 
+function normalizeConsent(raw) {
+  var c = raw || { region: 'NONE' };
+  var gppSid = c.gppSid !== undefined ? c.gppSid : c.gpp_sid;
+  return {
+    region: c.region || 'NONE',
+    tcf: c.tcf || undefined,
+    gpp: c.gpp || undefined,
+    gppSid: Array.isArray(gppSid) ? gppSid.join(',') : (gppSid || undefined),
+    ccpa: c.ccpa || undefined,
+    gpc: Boolean(c.gpc),
+    purposeConsents: Array.isArray(c.purposeConsents) ? c.purposeConsents.slice() : undefined,
+    withdrawn: Boolean(c.withdrawn),
+    denied: Boolean(c.denied),
+  };
+}
+
 function buildPayload(cfg, input, now) {
+  var dev = Object.assign({ type: 'mobile', os: 'uni-app' }, input.device || {});
   return {
     requestId: newRequestId(cfg.requestIdPrefix || 'uni', now),
     siteId: input.siteId,
@@ -15,11 +32,23 @@ function buildPayload(cfg, input, now) {
     publisherId: input.publisherId || '',
     userKey: input.userKey || '',
     sessionId: input.sessionId || '',
-    device: input.device || { type: 'mobile' },
+    device: dev,
     geo: input.geo || {},
-    consent: input.consent || { region: 'NONE' },
+    consent: normalizeConsent(input.consent),
     keywords: input.keywords || [],
   };
+}
+
+function computeViewportRatioBps(rect, winWidth, winHeight) {
+  if (!rect || rect.width <= 0 || rect.height <= 0 || winWidth <= 0 || winHeight <= 0) return 0;
+  var ix0 = Math.max(0, rect.left || 0);
+  var iy0 = Math.max(0, rect.top || 0);
+  var ix1 = Math.min(winWidth, (rect.left || 0) + rect.width);
+  var iy1 = Math.min(winHeight, (rect.top || 0) + rect.height);
+  if (ix1 <= ix0 || iy1 <= iy0) return 0;
+  var visArea = (ix1 - ix0) * (iy1 - iy0);
+  var totArea = rect.width * rect.height;
+  return Math.max(0, Math.min(10000, Math.round((visArea / totArea) * 10000)));
 }
 
 function parseProof(trackerUrl) {
@@ -135,7 +164,9 @@ function resolveSafeLanding(decision) {
 }
 
 module.exports = {
+  normalizeConsent: normalizeConsent,
   buildPayload: buildPayload,
+  computeViewportRatioBps: computeViewportRatioBps,
   parseProof: parseProof,
   parseDecision: parseDecision,
   requestAd: requestAd,

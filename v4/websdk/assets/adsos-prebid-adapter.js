@@ -1,4 +1,4 @@
-/* AdsOS 4.0 Prebid.js Banner Bid Adapter — targets POST /v1/prebid/bid (or /v1/openrtb2/bid). */
+/* AdsOS 4.0 Prebid.js Multi-Format Bid Adapter — supports banner, native, video + GPP/CCPA/GPC + schain + currency. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory();
@@ -35,10 +35,23 @@
     if (bid.mediaTypes && bid.mediaTypes.banner && Array.isArray(bid.mediaTypes.banner.sizes)) {
       return bid.mediaTypes.banner.sizes;
     }
+    if (bid.mediaTypes && bid.mediaTypes.video && Array.isArray(bid.mediaTypes.video.playerSize)) {
+      var ps = bid.mediaTypes.video.playerSize;
+      return Array.isArray(ps[0]) ? ps : [ps];
+    }
     if (Array.isArray(bid.sizes)) {
       return bid.sizes;
     }
     return [];
+  }
+
+  function detectMediaType(bid) {
+    if (bid.mediaTypes) {
+      if (bid.mediaTypes.video) return 'video';
+      if (bid.mediaTypes.native) return 'native';
+      if (bid.mediaTypes.banner) return 'banner';
+    }
+    return 'banner';
   }
 
   function buildRequests(validBidRequests, bidderRequest) {
@@ -46,25 +59,57 @@
     var first = validBidRequests[0].params;
     var base = String(first.endpoint).replace(/\/$/, '');
     var url = base.indexOf('/v1/prebid/bid') >= 0 ? base : base + '/v1/prebid/bid';
+    var br = bidderRequest || {};
+    var ortb2 = br.ortb2 || {};
+    var currency =
+      first.currency ||
+      (Array.isArray(ortb2.cur) && ortb2.cur[0]) ||
+      'USD';
+    var schain =
+      validBidRequests[0].schain ||
+      (ortb2.source && ortb2.source.ext && ortb2.source.ext.schain) ||
+      undefined;
+    var navGpc = typeof navigator !== 'undefined' && navigator.globalPrivacyControl === true;
+    var ortbGpc = Boolean(ortb2.regs && ortb2.regs.ext && Number(ortb2.regs.ext.gpc) === 1);
+
     var payload = {
       siteId: first.siteId,
       publisherId: first.publisherId || '',
-      pageUrl: (bidderRequest && bidderRequest.refererInfo && bidderRequest.refererInfo.page) || (typeof location !== 'undefined' ? location.href : ''),
+      pageUrl: (br.refererInfo && br.refererInfo.page) || (typeof location !== 'undefined' ? location.href : ''),
+      currency: String(currency).toUpperCase(),
       bids: validBidRequests.map(function (b) {
+        var mt = detectMediaType(b);
         return {
           bidId: b.bidId,
           zoneId: b.params.zoneId,
           sizes: extractSizes(b),
           bidFloor: typeof b.params.bidFloor === 'number' ? b.params.bidFloor : 0,
-          mediaType: 'banner',
+          bidFloorCurrency: (b.params.bidFloorCurrency || currency || 'USD').toUpperCase(),
+          mediaType: mt,
+          mediaTypes: b.mediaTypes || undefined,
         };
       }),
     };
-    if (bidderRequest && bidderRequest.gdprConsent && bidderRequest.gdprConsent.gdprApplies === true) {
+    if (br.gdprConsent && (br.gdprConsent.gdprApplies === true || br.gdprConsent.consentString)) {
       payload.gdprConsent = {
-        gdprApplies: true,
-        consentString: bidderRequest.gdprConsent.consentString || '',
+        gdprApplies: Boolean(br.gdprConsent.gdprApplies),
+        consentString: br.gdprConsent.consentString || '',
       };
+    }
+    if (br.uspConsent) {
+      payload.uspConsent = String(br.uspConsent);
+    }
+    if (br.gppConsent && (br.gppConsent.gppString || Array.isArray(br.gppConsent.applicableSections))) {
+      payload.gppString = br.gppConsent.gppString || '';
+      if (Array.isArray(br.gppConsent.applicableSections)) {
+        payload.gppSid = br.gppConsent.applicableSections.slice();
+      }
+    }
+    if (navGpc || ortbGpc) {
+      payload.gpc = true;
+    }
+    if (schain) {
+      payload.schain = schain;
     }
     return {
       method: 'POST',
@@ -78,7 +123,8 @@
     var body = serverResponse && serverResponse.body;
     if (!body || !Array.isArray(body.bids)) return [];
     return body.bids.map(function (b) {
-      return {
+      var mt = (b.meta && b.meta.mediaType) || (b.vastXml ? 'video' : b.native ? 'native' : 'banner');
+      var item = {
         requestId: b.requestId,
         cpm: b.cpm,
         currency: b.currency || 'USD',
@@ -88,14 +134,18 @@
         ttl: b.ttl || 60,
         netRevenue: b.netRevenue !== false,
         creativeId: b.creativeId || '',
+        mediaType: mt,
         meta: b.meta || {},
       };
+      if (b.vastXml) item.vastXml = b.vastXml;
+      if (b.native) item.native = b.native;
+      return item;
     });
   }
 
   var adsosBidAdapter = {
     code: 'adsos',
-    supportedMediaTypes: ['banner'],
+    supportedMediaTypes: ['banner', 'native', 'video'],
     isBidRequestValid: isBidRequestValid,
     buildRequests: buildRequests,
     interpretResponse: interpretResponse,

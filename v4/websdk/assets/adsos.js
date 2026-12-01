@@ -191,11 +191,19 @@
 
   function normalizeConsent(input) {
     var c = input || { region: 'NONE' };
+    var rawSid = c.gppSid !== undefined ? c.gppSid : c.gpp_sid;
+    var gppSid = Array.isArray(rawSid)
+      ? rawSid.join(',')
+      : (rawSid !== undefined && rawSid !== null && String(rawSid) !== '' ? String(rawSid) : undefined);
+    var navGpc = typeof navigator !== 'undefined' && navigator.globalPrivacyControl === true;
+    var gpc = Boolean(c.gpc || navGpc);
     return {
       region: (c.region || 'NONE').toUpperCase(),
       tcf: c.tcf || undefined,
       gpp: c.gpp || undefined,
+      gppSid: gppSid,
       ccpa: c.ccpa || undefined,
+      gpc: gpc || undefined,
       purposeConsents: Array.isArray(c.purposeConsents) ? c.purposeConsents.slice() : undefined,
       withdrawn: Boolean(c.withdrawn),
       denied: Boolean(c.denied),
@@ -448,6 +456,99 @@
       container[bridgeKey] = handler;
     }
     return iframe;
+  }
+
+  /**
+   * Gate impression & viewability strictly on real DOM asset load (<img> / <iframe>)
+   * so broken or timed-out creatives call releaseOnNoRender instead of emitting rendered.
+   */
+  function observeAdRender(renderedNode, callbacks, options) {
+    var cb = callbacks || {};
+    var opts = options || {};
+    var timeoutMs = typeof opts.renderTimeoutMs === 'number' && opts.renderTimeoutMs > 0 ? opts.renderTimeoutMs : DEFAULT_TIMEOUT_MS;
+    var settled = false;
+    var timer = null;
+
+    function finish(ok, reason) {
+      if (settled) return;
+      settled = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (ok) {
+        if (typeof cb.onLoaded === 'function') cb.onLoaded();
+      } else {
+        if (typeof cb.onError === 'function') cb.onError(reason || 'asset_load_failed');
+      }
+    }
+
+    if (!renderedNode) {
+      finish(false, 'empty_render_node');
+      return { cancel: function () { settled = true; } };
+    }
+
+    var targets = [];
+    var tag = renderedNode.tagName ? String(renderedNode.tagName).toUpperCase() : '';
+    if (tag === 'IFRAME' || tag === 'IMG') {
+      targets.push(renderedNode);
+    } else if (typeof renderedNode.querySelectorAll === 'function') {
+      var list = renderedNode.querySelectorAll('img,iframe');
+      for (var i = 0; i < list.length; i++) targets.push(list[i]);
+    }
+
+    if (targets.length === 0) {
+      Promise.resolve().then(function () { finish(true); });
+      return { cancel: function () { settled = true; } };
+    }
+
+    var remaining = targets.length;
+    timer = setTimeout(function () {
+      finish(false, 'asset_load_timeout');
+    }, timeoutMs);
+
+    function markOneLoaded() {
+      remaining--;
+      if (remaining <= 0) finish(true);
+    }
+
+    for (var j = 0; j < targets.length; j++) {
+      (function (el) {
+        var elTag = el.tagName ? String(el.tagName).toUpperCase() : '';
+        if (elTag === 'IMG' && el.complete) {
+          if (el.naturalWidth > 0) {
+            markOneLoaded();
+          } else {
+            finish(false, 'asset_broken_image');
+          }
+          return;
+        }
+        if (typeof el.addEventListener !== 'function') {
+          markOneLoaded();
+          return;
+        }
+        el.addEventListener('load', function onLoad() {
+          if (elTag === 'IMG' && typeof el.naturalWidth === 'number' && el.naturalWidth === 0) {
+            finish(false, 'asset_broken_image');
+            return;
+          }
+          markOneLoaded();
+        }, { once: true });
+        el.addEventListener('error', function onErr() {
+          finish(false, 'asset_load_error');
+        }, { once: true });
+      })(targets[j]);
+    }
+
+    return {
+      cancel: function () {
+        settled = true;
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      },
+    };
   }
 
   /**
@@ -738,6 +839,7 @@
       renderAd: function (el, decision, opts) {
         return renderAd(el, decision || session.decision, config.endpoint, opts);
       },
+      observeAdRender: observeAdRender,
       getSession: function () {
         return session;
       },
@@ -747,32 +849,42 @@
   var AdsOS = {
     version: SDK_VERSION,
     init: function (config) {
-      var sdk = createPublisherSdk(config);
       var slot = typeof document !== 'undefined' ? document.querySelector(config.slot || '[data-zone="' + config.zoneId + '"]') : null;
       if (!slot) return Promise.resolve({ ok: false, error: 'slot_not_found' });
+      var sdk = createPublisherSdk(config);
       return sdk.requestAd().then(function (res) {
         if (!res.ok || !res.data || !res.data.decision) {
           slot.setAttribute('data-filled', '0');
           return res;
         }
         var d = res.data.decision;
-        sdk.renderAd(slot, d);
-        slot.setAttribute('data-filled', '1');
+        var node = sdk.renderAd(slot, d, config.renderOptions);
         slot.setAttribute('data-campaign-id', d.campaignId || '');
-        void sdk.trackImpression();
-        var area = (d.width || 300) * (d.height || 250);
-        var isVideo = d.kind === 'video';
-        observeContinuousViewability(slot, {
-          onFirstViewable: function (ratioBps) {
-            return sdk.trackViewability(ratioBps, 0);
+        observeAdRender(node, {
+          onLoaded: function () {
+            slot.setAttribute('data-filled', '1');
+            slot.setAttribute('data-rendered', '1');
+            void sdk.trackImpression({ rendered: true });
+            var area = (d.width || 300) * (d.height || 250);
+            var isVideo = d.kind === 'video';
+            observeContinuousViewability(slot, {
+              onFirstViewable: function (ratioBps) {
+                return sdk.trackViewability(ratioBps, 0);
+              },
+              onViewable: function (ratioBps, elapsedMs) {
+                return sdk.trackViewability(ratioBps, elapsedMs);
+              },
+            }, {
+              threshold: area >= 242500 ? 0.3 : 0.5,
+              minVisibleMs: isVideo ? 2000 : 1000,
+            });
           },
-          onViewable: function (ratioBps, elapsedMs) {
-            return sdk.trackViewability(ratioBps, elapsedMs);
+          onError: function (reason) {
+            slot.setAttribute('data-filled', '0');
+            slot.setAttribute('data-rendered', '0');
+            void sdk.releaseOnNoRender(reason);
           },
-        }, {
-          threshold: area >= 242500 ? 0.3 : 0.5,
-          minVisibleMs: isVideo ? 2000 : 1000,
-        });
+        }, config);
         return res;
       });
     },
@@ -791,6 +903,7 @@
     parseProofFromUrl: parseProofFromUrl,
     normalizeConsent: normalizeConsent,
     observeContinuousViewability: observeContinuousViewability,
+    observeAdRender: observeAdRender,
     renderAd: renderAd,
     wrapSandboxDocument: wrapSandboxDocument,
     buildFormatTemplate: buildFormatTemplate,

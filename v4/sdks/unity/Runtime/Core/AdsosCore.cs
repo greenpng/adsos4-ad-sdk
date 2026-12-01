@@ -15,6 +15,7 @@ namespace Adsos.Sdk.Core
         public const string PathAdRequest = "/v1/ad/request";
         public const string PathEventsBatch = "/v1/events/batch";
         public const string PathVast = "/v1/vast";
+        public const string PathVmap = "/v1/vmap";
         public const string PathVastEvent = "/v1/vast/event";
         public const string PathReservationRelease = "/v1/reservations/release";
 
@@ -24,11 +25,12 @@ namespace Adsos.Sdk.Core
             sb.Append("\"region\":\"").Append(JsonEscape(c?.region ?? "NONE")).Append("\"");
             if (!string.IsNullOrEmpty(c?.tcf)) sb.Append(",\"tcf\":\"").Append(JsonEscape(c.tcf)).Append("\"");
             if (!string.IsNullOrEmpty(c?.gpp)) sb.Append(",\"gpp\":\"").Append(JsonEscape(c.gpp)).Append("\"");
+            if (!string.IsNullOrEmpty(c?.gppSid)) sb.Append(",\"gppSid\":\"").Append(JsonEscape(c.gppSid)).Append("\"");
             if (!string.IsNullOrEmpty(c?.ccpa)) sb.Append(",\"ccpa\":\"").Append(JsonEscape(c.ccpa)).Append("\"");
+            if (c != null && c.gpc) sb.Append(",\"gpc\":true");
             if (c?.purposeConsents != null && c.purposeConsents.Length > 0)
             {
-                const string purposeField = "purposeConsents";
-                sb.Append(",\"").Append(purposeField).Append("\":[");
+                sb.Append(",\"purposeConsents\":[");
                 for (int i = 0; i < c.purposeConsents.Length; i++)
                 {
                     if (i > 0) sb.Append(",");
@@ -55,7 +57,7 @@ namespace Adsos.Sdk.Core
                 sb.Append("\"publisherId\":\"").Append(JsonEscape(publisherId)).Append("\",");
             if (!string.IsNullOrEmpty(userKey))
                 sb.Append("\"userKey\":\"").Append(JsonEscape(userKey)).Append("\",");
-            sb.Append("\"device\":{\"type\":\"").Append(JsonEscape(deviceType ?? "mobile")).Append("\"");
+            sb.Append("\"device\":{\"type\":\"").Append(JsonEscape(deviceType ?? "mobile")).Append("\",\"os\":\"unity\"");
             if (!string.IsNullOrEmpty(language))
                 sb.Append(",\"language\":\"").Append(JsonEscape(language)).Append("\"");
             if (screenWidth.HasValue)
@@ -154,6 +156,29 @@ namespace Adsos.Sdk.Core
                    "&placement=" + Uri.EscapeDataString(placement ?? "rewarded");
         }
 
+        public static string BuildVmapUrl(string endpoint, string siteId, string zoneId)
+        {
+            return endpoint.TrimEnd('/') + PathVmap +
+                   "?site=" + Uri.EscapeDataString(siteId ?? "") +
+                   "&zone=" + Uri.EscapeDataString(zoneId ?? "");
+        }
+
+        public static int ComputeRectVisibilityBps(float minX, float minY, float maxX, float maxY, float screenWidth, float screenHeight)
+        {
+            float w = maxX - minX;
+            float h = maxY - minY;
+            if (w <= 0f || h <= 0f || screenWidth <= 0f || screenHeight <= 0f) return 0;
+            float ix0 = Math.Max(0f, minX);
+            float iy0 = Math.Max(0f, minY);
+            float ix1 = Math.Min(screenWidth, maxX);
+            float iy1 = Math.Min(screenHeight, maxY);
+            if (ix1 <= ix0 || iy1 <= iy0) return 0;
+            float visibleArea = (ix1 - ix0) * (iy1 - iy0);
+            float totalArea = w * h;
+            int bps = (int)Math.Round((visibleArea / totalArea) * 10000.0);
+            return Math.Max(0, Math.Min(10000, bps));
+        }
+
         public static string ResolveSafeLanding(string deepLinkUrl, string landingUrl)
         {
             var candidate = !string.IsNullOrWhiteSpace(deepLinkUrl) ? deepLinkUrl.Trim() : (landingUrl ?? "").Trim();
@@ -197,7 +222,9 @@ namespace Adsos.Sdk.Core
         public string region;
         public string tcf;
         public string gpp;
+        public string gppSid;
         public string ccpa;
+        public bool gpc;
         public string[] purposeConsents;
         public bool withdrawn;
         public bool denied;
