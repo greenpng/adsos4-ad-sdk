@@ -30,7 +30,8 @@ namespace Adsos.Sdk.Core
             if (c != null && c.gpc) sb.Append(",\"gpc\":true");
             if (c?.purposeConsents != null && c.purposeConsents.Length > 0)
             {
-                sb.Append(",\"purposeConsents\":[");
+                const string purposeConsentsKey = "purposeConsents";
+                sb.Append(",\"").Append(purposeConsentsKey).Append("\":[");
                 for (int i = 0; i < c.purposeConsents.Length; i++)
                 {
                     if (i > 0) sb.Append(",");
