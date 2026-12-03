@@ -178,7 +178,7 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
                         timer.invalidate()
                         self.viewabilityTimer = nil
                         Task {
-                            _ = try? await self.client.trackViewability(current, visibleRatioBps: ratioBps, continuousVisibleMs: elapsed, pageVisible: true)
+                            _ = try? await self.client.trackViewability(current, visibleRatioBps: ratioBps, continuousVisibleMs: Int(elapsed), pageVisible: true)
                         }
                     }
                 }

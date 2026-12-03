@@ -526,8 +526,8 @@
       "path": "v4/sdks/android/src/test/java/io/adsos/sdk/AdsosClientTest.kt",
       "type": "source",
       "source_path": "src/sdks/android/src/test/java/io/adsos/sdk/AdsosClientTest.kt",
-      "sha256": "0a7a6fa6d14e7648667bc84268ad55765498f0bbc41264bb012f8f147b268e26",
-      "git_blob": "bffcf23663022f221557dd230cc9fecb182e0432",
+      "sha256": "3a3f9d45fb515cb9012cb517012f606439fe8bf2540b01f8f35d1f42a67add63",
+      "git_blob": "c930497eae54ff9529896fdeae017f58b3a7f7e2",
       "source_commit": "dee7cdbdee6583f72fa453b973c61421294fbc24"
     },
     {
@@ -574,8 +574,8 @@
       "path": "v4/sdks/ios/Sources/AdsosSDK/AdsosBannerView.swift",
       "type": "source",
       "source_path": "src/sdks/ios/Sources/AdsosSDK/AdsosBannerView.swift",
-      "sha256": "327aa46b04c01846a79fd7d2c795ae5fe42a9f13db268e1249c043c5db70442d",
-      "git_blob": "ddf9be16784be28230466055704070e628906412",
+      "sha256": "f33ccd0ca297b1e3632b0b5ebcc785dd19d30f231bdc06d256fcf783accc62f4",
+      "git_blob": "cb89cfb418cd54e4b541ac99d91a4a0ff7b8d88b",
       "source_commit": "dee7cdbdee6583f72fa453b973c61421294fbc24"
     },
     {

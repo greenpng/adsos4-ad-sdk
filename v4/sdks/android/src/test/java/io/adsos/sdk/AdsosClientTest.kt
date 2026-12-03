@@ -1,7 +1,6 @@
 package io.adsos.sdk
 
 import android.view.View
-import com.sun.net.httpserver.HttpServer
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,13 +12,94 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import java.net.InetSocketAddress
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.SocketException
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AdsosClientTest {
     private data class RecordedCall(val method: String, val path: String, val body: String)
+
+    private class MiniHttpServer(
+        private val handler: (String, String, String) -> Pair<Int, String>,
+    ) {
+        private val serverSocket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        val port: Int get() = serverSocket.localPort
+        val calls = CopyOnWriteArrayList<RecordedCall>()
+
+        private val worker = thread(isDaemon = true) {
+            while (!serverSocket.isClosed) {
+                val sock = try {
+                    serverSocket.accept()
+                } catch (_: SocketException) {
+                    break
+                }
+                try {
+                    sock.soTimeout = 5000
+                    val inp = BufferedInputStream(sock.getInputStream())
+                    val reqLine = readAsciiLine(inp) ?: ""
+                    val parts = reqLine.split(" ")
+                    val method = parts.getOrNull(0) ?: "GET"
+                    val rawTarget = parts.getOrNull(1) ?: "/"
+                    val path = rawTarget.substringBefore("?")
+                    var contentLength = 0
+                    while (true) {
+                        val line = readAsciiLine(inp) ?: break
+                        if (line.isEmpty()) break
+                        val idx = line.indexOf(':')
+                        if (idx > 0 && line.substring(0, idx).trim().equals("Content-Length", ignoreCase = true)) {
+                            contentLength = line.substring(idx + 1).trim().toIntOrNull() ?: 0
+                        }
+                    }
+                    val bodyBytes = ByteArray(contentLength)
+                    var read = 0
+                    while (read < contentLength) {
+                        val n = inp.read(bodyBytes, read, contentLength - read)
+                        if (n <= 0) break
+                        read += n
+                    }
+                    val bodyStr = String(bodyBytes, 0, read, Charsets.UTF_8)
+                    calls.add(RecordedCall(method, path, bodyStr))
+
+                    val (code, resp) = handler(method, path, bodyStr)
+                    val out = sock.getOutputStream()
+                    if (code == 204) {
+                        out.write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                    } else {
+                        val respBytes = resp.toByteArray(Charsets.UTF_8)
+                        val hdr = "HTTP/1.1 $code OK\r\nContent-Type: application/json\r\nContent-Length: ${respBytes.size}\r\nConnection: close\r\n\r\n"
+                        out.write(hdr.toByteArray(Charsets.US_ASCII))
+                        out.write(respBytes)
+                    }
+                    out.flush()
+                } finally {
+                    runCatching { sock.close() }
+                }
+            }
+        }
+
+        private fun readAsciiLine(inp: InputStream): String? {
+            val buf = ByteArrayOutputStream()
+            while (true) {
+                val b = inp.read()
+                if (b == -1) return if (buf.size() == 0) null else buf.toString(Charsets.US_ASCII.name())
+                if (b == '\n'.code) break
+                if (b != '\r'.code) buf.write(b)
+            }
+            return buf.toString(Charsets.US_ASCII.name())
+        }
+
+        fun close() {
+            runCatching { serverSocket.close() }
+            worker.join(1000)
+        }
+    }
 
     private fun startMockServer(
         onAdRequest: (JSONObject) -> Pair<Int, String> = { req ->
@@ -52,38 +132,21 @@ class AdsosClientTest {
                 )
             }.toString()
         },
-    ): Pair<HttpServer, MutableList<RecordedCall>> {
-        val calls = CopyOnWriteArrayList<RecordedCall>()
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/") { ex ->
-            val bodyBytes = ex.requestBody.readBytes()
-            val bodyStr = String(bodyBytes, Charsets.UTF_8)
-            val path = ex.requestURI.path
-            calls.add(RecordedCall(ex.requestMethod, path, bodyStr))
-            val (code, resp) = when (path) {
+    ): MiniHttpServer {
+        return MiniHttpServer { _, path, bodyStr ->
+            when (path) {
                 "/v1/ad/request" -> onAdRequest(JSONObject(bodyStr))
                 "/v1/events/batch", "/v1/reservations/release" -> 200 to """{"ok":true}"""
                 else -> 404 to """{"error":"not_found"}"""
             }
-            val respBytes = resp.toByteArray(Charsets.UTF_8)
-            ex.responseHeaders.add("Content-Type", "application/json")
-            if (code == 204) {
-                ex.sendResponseHeaders(204, -1)
-            } else {
-                ex.sendResponseHeaders(code, respBytes.size.toLong())
-                ex.responseBody.use { it.write(respBytes) }
-            }
-            ex.close()
         }
-        server.start()
-        return server to calls
     }
 
     @Test
     fun requestAdTracksImpressionViewabilityAndRelease() {
-        val (server, calls) = startMockServer()
+        val server = startMockServer()
         try {
-            val endpoint = "http://127.0.0.1:${server.address.port}"
+            val endpoint = "http://127.0.0.1:${server.port}"
             val client = AdsosClient(endpoint)
 
             val res = client.requestAd(
@@ -109,7 +172,7 @@ class AdsosClientTest {
             assertEquals("cmp_1", decision.campaignId)
             assertEquals("$endpoint/v1/imp?rid=${decision.requestId}&exp=1999999999&sig=sigimp", decision.impressionUrl)
 
-            val reqJson = JSONObject(calls[0].body)
+            val reqJson = JSONObject(server.calls[0].body)
             assertEquals("android", reqJson.getJSONObject("device").getString("os"))
             assertEquals("GPP", reqJson.getJSONObject("consent").getString("region"))
             assertEquals("2,7", reqJson.getJSONObject("consent").getString("gppSid"))
@@ -117,7 +180,7 @@ class AdsosClientTest {
 
             val impStatus = client.trackImpression(decision, rendered = true)
             assertEquals(200, impStatus)
-            val impEvent = JSONObject(calls[1].body).getJSONArray("events").getJSONObject(0)
+            val impEvent = JSONObject(server.calls[1].body).getJSONArray("events").getJSONObject(0)
             assertEquals("impression", impEvent.getString("event_type"))
             assertEquals(decision.requestId, impEvent.getString("request_id"))
             assertEquals("sigimp", impEvent.getString("sig"))
@@ -125,7 +188,7 @@ class AdsosClientTest {
 
             val viewStatus = client.trackViewability(decision, visibleRatioBps = 7500, continuousVisibleMs = 1100L, pageVisible = true)
             assertEquals(200, viewStatus)
-            val viewEvent = JSONObject(calls[2].body).getJSONArray("events").getJSONObject(0)
+            val viewEvent = JSONObject(server.calls[2].body).getJSONArray("events").getJSONObject(0)
             assertEquals("viewability", viewEvent.getString("event_type"))
             assertEquals(7500, viewEvent.getInt("visible_ratio_bps"))
             assertEquals(1100L, viewEvent.getLong("continuous_visible_ms"))
@@ -134,29 +197,29 @@ class AdsosClientTest {
 
             val relStatus = client.releaseOnNoRender(decision, reason = "asset_load_error")
             assertEquals(200, relStatus)
-            val relJson = JSONObject(calls[3].body)
-            assertEquals("/v1/reservations/release", calls[3].path)
+            val relJson = JSONObject(server.calls[3].body)
+            assertEquals("/v1/reservations/release", server.calls[3].path)
             assertEquals(decision.requestId, relJson.getString("request_id"))
             assertEquals("asset_load_error", relJson.getString("reason"))
         } finally {
-            server.stop(0)
+            server.close()
         }
     }
 
     @Test
     fun requestAdHandlesNoFillAndErrors() {
-        val (noFillServer, _) = startMockServer { 204 to "" }
+        val noFillServer = startMockServer { 204 to "" }
         try {
-            val client = AdsosClient("http://127.0.0.1:${noFillServer.address.port}")
+            val client = AdsosClient("http://127.0.0.1:${noFillServer.port}")
             val res = client.requestAd(AdsosClient.AdInput(siteId = "s", zoneId = "z"))
             assertTrue(res is AdsosClient.AdResult.NoFill)
         } finally {
-            noFillServer.stop(0)
+            noFillServer.close()
         }
 
-        val (errServer, _) = startMockServer { 500 to """{"error":"internal"}""" }
+        val errServer = startMockServer { 500 to """{"error":"internal"}""" }
         try {
-            val client = AdsosClient("http://127.0.0.1:${errServer.address.port}")
+            val client = AdsosClient("http://127.0.0.1:${errServer.port}")
             var threw = false
             try {
                 client.requestAd(AdsosClient.AdInput(siteId = "s", zoneId = "z"))
@@ -165,7 +228,7 @@ class AdsosClientTest {
             }
             assertTrue(threw)
         } finally {
-            errServer.stop(0)
+            errServer.close()
         }
     }
 
@@ -210,7 +273,6 @@ class AdsosClientTest {
         val app = RuntimeEnvironment.getApplication()
         val banner = AdsosBannerView(app)
         banner.configure("https://ads.example.com")
-        // Detached zero-size view must report 0 bps
         assertEquals(0, banner.computeVisibleRatioBps())
 
         banner.onBackground()
