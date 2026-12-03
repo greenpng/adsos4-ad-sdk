@@ -196,6 +196,44 @@ class AdsosClient(
         return code
     }
 
+    fun trackImpression(decision: Decision, rendered: Boolean = true): Int {
+        val proof = parseProof(decision.impressionUrl)
+        return postEventsBatch(
+            listOf(
+                JSONObject().apply {
+                    put("request_id", proof.rid)
+                    put("event_type", "impression")
+                    put("exp", proof.exp)
+                    put("sig", proof.sig)
+                    put("rendered", rendered)
+                },
+            ),
+        )
+    }
+
+    fun trackViewability(
+        decision: Decision,
+        visibleRatioBps: Int,
+        continuousVisibleMs: Long,
+        pageVisible: Boolean = true,
+    ): Int {
+        val proof = parseProof(decision.viewabilityUrl)
+        return postEventsBatch(
+            listOf(
+                JSONObject().apply {
+                    put("request_id", proof.rid)
+                    put("event_type", "viewability")
+                    put("exp", proof.exp)
+                    put("sig", proof.sig)
+                    put("visible_ratio_bps", visibleRatioBps)
+                    put("continuous_visible_ms", continuousVisibleMs)
+                    put("page_visible", pageVisible)
+                    put("occluded", false)
+                },
+            ),
+        )
+    }
+
     fun releaseOnNoRender(decision: Decision, reason: String = "no_render"): Int {
         val proof = parseProof(decision.impressionUrl)
         val payload = JSONObject().apply {

@@ -3,6 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.android") version "2.0.0"
 }
 
+repositories {
+    google()
+    mavenCentral()
+}
+
 android {
     namespace = "io.adsos.sdk"
     compileSdk = 34
@@ -20,9 +25,14 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 dependencies {
     implementation("androidx.annotation:annotation:1.8.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.13")
 }

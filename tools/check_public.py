@@ -23,7 +23,8 @@ def check(root):
         errors.append("public destination mismatch")
     allowed = set()
     distribution = {"README.md", "AGENTS.md", ".gitignore", "tools/check_public.py",
-                    ".github/workflows/checks.yml", "runner-acceptance.md"}
+                    ".github/workflows/checks.yml", ".github/workflows/v4-checks.yml",
+                    "runner-acceptance.md"}
     distribution |= {"tests/test_template.py"} if publication["kind"] == "agent-install" else {"LICENSE", "NOTICE.md"}
     for item in publication["files"]:
         rel = item["path"]

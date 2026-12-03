@@ -5,5 +5,8 @@ let package = Package(
     name: "AdsosSDK",
     platforms: [.iOS(.v15)],
     products: [.library(name: "AdsosSDK", targets: ["AdsosSDK"])],
-    targets: [.target(name: "AdsosSDK")]
+    targets: [
+        .target(name: "AdsosSDK"),
+        .testTarget(name: "AdsosSDKTests", dependencies: ["AdsosSDK"]),
+    ]
 )
