@@ -758,10 +758,10 @@
       "path": "v4/websdk/assets/adsos.js",
       "type": "source",
       "source_path": "src/websdk/assets/adsos.js",
-      "sha256": "a4a4ee9c5cdba7db03288afdbeea5f559b4d3bab4e2a3eef99ca3f9918e0ac3c",
-      "git_blob": "e015171b18056d510f12335e752e7440241cf972",
-      "source_commit": "1131b784606c751620a33ff80bcf6605e8ece388"
+      "sha256": "7f4c1f5b72ce61f2031348279e2e9403688b99fad3a52091c6aab09a623645bf",
+      "git_blob": "c55303f0244b073fa271c8176e5a1339dbe9eed3",
+      "source_commit": "d316cd82b25132605a6083b87612047b378970a1"
     }
   ],
-  "v4_source_commit": "1131b784606c751620a33ff80bcf6605e8ece388"
+  "v4_source_commit": "d316cd82b25132605a6083b87612047b378970a1"
 }
