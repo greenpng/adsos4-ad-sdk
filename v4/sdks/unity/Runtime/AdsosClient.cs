@@ -130,6 +130,25 @@ namespace Adsos.Sdk
             yield return PostJson(AdsosCore.PathReservationRelease, body);
         }
 
+        public IEnumerator SendGameHeartbeat(AdsosDecision decision, int visibleRatioBps = 10000, long continuousVisibleMs = 1000)
+        {
+            if (decision?.trackers == null) yield break;
+            var proof = AdsosCore.ParseProof(decision.trackers.viewability);
+            var body = "{\"events\":[{\"request_id\":\"" + AdsosCore.JsonEscape(proof.rid) +
+                       "\",\"event_type\":\"viewability\",\"exp\":\"" + AdsosCore.JsonEscape(proof.exp) +
+                       "\",\"sig\":\"" + AdsosCore.JsonEscape(proof.sig) +
+                       "\",\"publisher_type\":\"in_game\",\"visible_ratio_bps\":" + visibleRatioBps +
+                       ",\"continuous_visible_ms\":" + continuousVisibleMs +
+                       ",\"page_visible\":" + (_isForeground ? "true" : "false") + "}]}";
+            yield return PostJson(AdsosCore.PathEventsBatch, body);
+        }
+
+        public IEnumerator VerifyAttestation(string platform, string publisherId, string appId, string nonceId, string token, long counter = 1, string keyId = "")
+        {
+            var body = AdsosCore.BuildAttestationVerifyBody(platform, publisherId, appId, nonceId, token, counter, keyId);
+            yield return PostJson(AdsosCore.PathAttestationVerify, body);
+        }
+
         public string BuildRewardedVastUrl(string siteId, string zoneId)
         {
             return AdsosCore.BuildVastUrl(endpoint, siteId, zoneId, "rewarded");

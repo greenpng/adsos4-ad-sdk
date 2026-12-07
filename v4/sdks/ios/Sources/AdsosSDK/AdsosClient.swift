@@ -223,4 +223,58 @@ public final class AdsosClient {
         }
         return URL(string: candidate)
     }
+
+    public func requestAttestationChallenge(publisherId: String, appId: String, keyId: String) async throws -> String {
+        var req = URLRequest(url: endpoint.appendingPathComponent("/v1/attestation/challenge"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "platform": "ios",
+            "publisher_id": publisherId,
+            "app_id": appId,
+            "key_id": keyId,
+        ])
+        let (data, _) = try await session.data(for: req)
+        let obj = (try JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        return (obj?["nonce_id"] as? String) ?? ""
+    }
+
+    public func verifyAppAttest(publisherId: String, appId: String, keyId: String, nonceId: String, counter: Int64, token: String) async throws -> Int {
+        var req = URLRequest(url: endpoint.appendingPathComponent("/v1/attestation/verify"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "platform": "ios",
+            "publisher_id": publisherId,
+            "app_id": appId,
+            "key_id": keyId,
+            "nonce_id": nonceId,
+            "counter": counter,
+            "token": token,
+        ])
+        let (_, response) = try await session.data(for: req)
+        return (response as? HTTPURLResponse)?.statusCode ?? 0
+    }
+
+    public func sendGameHeartbeat(_ decision: Decision, counterValid: Bool = true, appIdMatch: Bool = true) async throws -> Int {
+        let proof = parseProof(decision.trackers.viewability)
+        return try await postEventsBatch([[
+            "request_id": proof.rid,
+            "event_type": "viewability",
+            "exp": proof.exp,
+            "sig": proof.sig,
+            "publisher_type": "in_game",
+            "visible_ratio_bps": 10000,
+            "continuous_visible_ms": 1000,
+            "page_visible": isForeground,
+            "type_signals": [
+                "app_attest": [
+                    "verified": counterValid && appIdMatch,
+                    "counter_valid": counterValid,
+                    "risk_metric": 0,
+                    "app_id_match": appIdMatch,
+                ]
+            ],
+        ]])
+    }
 }

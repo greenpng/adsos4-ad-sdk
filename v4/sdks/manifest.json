@@ -91,5 +91,57 @@
       "local_build_status": "SKIP",
       "local_build_reason": ".NET SDK / Unity Editor not installed on this Linux build host; validated via Go contract & wire compliance suite"
     }
+  ],
+  "wave8_endpoints": [
+    "/v1/attestation/challenge",
+    "/v1/attestation/verify",
+    "/v1/offerwall/callback",
+    "/v1/publishers/freeze-state"
+  ],
+  "wave8_adapters": [
+    {
+      "id": "wechat",
+      "publisher_type": "mini_app",
+      "miniapp_platform": "wechat",
+      "license": "MIT",
+      "language": "javascript",
+      "entry_files": ["wechat/package.json", "wechat/index.js", "wechat/README.md"],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/attestation/challenge", "/v1/attestation/verify", "/v1/reservations/release"]
+    },
+    {
+      "id": "alipay",
+      "publisher_type": "mini_app",
+      "miniapp_platform": "alipay",
+      "license": "MIT",
+      "language": "javascript",
+      "entry_files": ["alipay/package.json", "alipay/index.js", "alipay/README.md"],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/attestation/challenge", "/v1/attestation/verify", "/v1/reservations/release"]
+    },
+    {
+      "id": "douyin",
+      "publisher_type": "mini_app",
+      "miniapp_platform": "douyin",
+      "license": "MIT",
+      "language": "javascript",
+      "entry_files": ["douyin/package.json", "douyin/index.js", "douyin/README.md"],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/attestation/challenge", "/v1/attestation/verify", "/v1/reservations/release"]
+    },
+    {
+      "id": "offerwall",
+      "publisher_type": "offerwall_wifi",
+      "license": "MIT",
+      "language": "javascript",
+      "entry_files": ["offerwall/package.json", "offerwall/index.js", "offerwall/README.md"],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/offerwall/callback", "/v1/reservations/release"]
+    },
+    {
+      "id": "cocos",
+      "publisher_type": "in_game",
+      "game_engine": "cocos",
+      "license": "MIT",
+      "language": "typescript",
+      "entry_files": ["cocos/package.json", "cocos/src/AdsosCocosAdapter.ts", "cocos/README.md"],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/vast/event", "/v1/attestation/challenge", "/v1/attestation/verify", "/v1/reservations/release"]
+    }
   ]
 }

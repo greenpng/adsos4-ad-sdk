@@ -261,6 +261,79 @@ class AdsosClient(
         return target.takeIf { it.isNotBlank() }
     }
 
+    fun requestAttestationChallenge(publisherId: String, appId: String, platform: String = "android"): String {
+        val payload = JSONObject().apply {
+            put("platform", platform)
+            put("publisher_id", publisherId)
+            put("app_id", appId)
+        }
+        val conn = URL("$base/v1/attestation/challenge").openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+        val text = conn.inputStream.bufferedReader().readText()
+        conn.disconnect()
+        return JSONObject(text).optString("nonce_id", "")
+    }
+
+    fun verifyPlayIntegrity(
+        publisherId: String,
+        appId: String,
+        nonceId: String,
+        token: String,
+        deviceVerdicts: List<String> = listOf("MEETS_DEVICE_INTEGRITY"),
+    ): Int {
+        val payload = JSONObject().apply {
+            put("platform", "android")
+            put("publisher_id", publisherId)
+            put("app_id", appId)
+            put("nonce_id", nonceId)
+            put("token", token)
+            put("device_verdicts", JSONArray(deviceVerdicts))
+        }
+        val conn = URL("$base/v1/attestation/verify").openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        conn.disconnect()
+        return code
+    }
+
+    fun sendGameHeartbeat(decision: Decision, playIntegrityVerified: Boolean = true, packageMatch: Boolean = true): Int {
+        val proof = parseProof(decision.viewabilityUrl)
+        return postEventsBatch(
+            listOf(
+                JSONObject().apply {
+                    put("request_id", proof.rid)
+                    put("event_type", "viewability")
+                    put("exp", proof.exp)
+                    put("sig", proof.sig)
+                    put("publisher_type", "in_game")
+                    put("visible_ratio_bps", 10000)
+                    put("continuous_visible_ms", 1000)
+                    put("page_visible", true)
+                    put(
+                        "type_signals",
+                        JSONObject().apply {
+                            put(
+                                "play_integrity",
+                                JSONObject().apply {
+                                    put("verified", playIntegrityVerified)
+                                    put("app_recognition", "PLAY_RECOGNIZED")
+                                    put("device_verdicts", JSONArray(listOf("MEETS_DEVICE_INTEGRITY")))
+                                    put("package_match", packageMatch)
+                                },
+                            )
+                        },
+                    )
+                },
+            ),
+        )
+    }
+
     fun absolute(path: String): String =
         if (path.startsWith("http://") || path.startsWith("https://")) path else base + path
 }

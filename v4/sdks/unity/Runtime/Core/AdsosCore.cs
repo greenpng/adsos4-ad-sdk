@@ -18,6 +18,8 @@ namespace Adsos.Sdk.Core
         public const string PathVmap = "/v1/vmap";
         public const string PathVastEvent = "/v1/vast/event";
         public const string PathReservationRelease = "/v1/reservations/release";
+        public const string PathAttestationChallenge = "/v1/attestation/challenge";
+        public const string PathAttestationVerify = "/v1/attestation/verify";
 
         public static string BuildConsentJson(ConsentData c)
         {
@@ -193,6 +195,33 @@ namespace Adsos.Sdk.Core
                 return null;
             }
             return string.IsNullOrWhiteSpace(candidate) ? null : candidate;
+        }
+
+        public static string BuildAttestationChallengeBody(string platform, string publisherId, string appId, string keyId = "")
+        {
+            var sb = new StringBuilder("{");
+            sb.Append("\"platform\":\"").Append(JsonEscape(platform ?? "unity")).Append("\",");
+            sb.Append("\"publisher_id\":\"").Append(JsonEscape(publisherId)).Append("\",");
+            sb.Append("\"app_id\":\"").Append(JsonEscape(appId)).Append("\"");
+            if (!string.IsNullOrEmpty(keyId))
+                sb.Append(",\"key_id\":\"").Append(JsonEscape(keyId)).Append("\"");
+            sb.Append("}");
+            return sb.ToString();
+        }
+
+        public static string BuildAttestationVerifyBody(string platform, string publisherId, string appId, string nonceId, string token, long counter = 1, string keyId = "")
+        {
+            var sb = new StringBuilder("{");
+            sb.Append("\"platform\":\"").Append(JsonEscape(platform ?? "unity")).Append("\",");
+            sb.Append("\"publisher_id\":\"").Append(JsonEscape(publisherId)).Append("\",");
+            sb.Append("\"app_id\":\"").Append(JsonEscape(appId)).Append("\",");
+            sb.Append("\"nonce_id\":\"").Append(JsonEscape(nonceId)).Append("\",");
+            sb.Append("\"token\":\"").Append(JsonEscape(token)).Append("\",");
+            sb.Append("\"counter\":").Append(counter.ToString(CultureInfo.InvariantCulture));
+            if (!string.IsNullOrEmpty(keyId))
+                sb.Append(",\"key_id\":\"").Append(JsonEscape(keyId)).Append("\"");
+            sb.Append("}");
+            return sb.ToString();
         }
 
         public static string JsonEscape(string s)
