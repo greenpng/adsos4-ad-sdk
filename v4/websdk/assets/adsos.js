@@ -99,6 +99,41 @@
       defaultAspect: '320/100',
       css: 'position:fixed;top:16px;right:16px;z-index:2147483200;max-width:340px;padding:12px;border-radius:10px;background:#fff;box-shadow:0 8px 24px rgba(0,0,0,.2);',
     },
+    parallax: {
+      role: 'region',
+      position: 'in-article',
+      dismissible: false,
+      defaultAspect: '300/250',
+      css: 'position:relative;overflow:hidden;width:100%;',
+    },
+    interscroller: {
+      role: 'region',
+      position: 'in-article',
+      dismissible: false,
+      defaultAspect: '320/480',
+      css: 'position:relative;clip-path:inset(0);width:100%;',
+    },
+    expandable: {
+      role: 'region',
+      position: 'inline',
+      dismissible: true,
+      defaultAspect: '320/50',
+      css: 'position:relative;overflow:hidden;transition:height .25s ease;',
+    },
+    carousel: {
+      role: 'region',
+      position: 'inline',
+      dismissible: false,
+      defaultAspect: '300/250',
+      css: 'position:relative;overflow:hidden;width:100%;',
+    },
+    skin_wallpaper: {
+      role: 'presentation',
+      position: 'wallpaper',
+      dismissible: true,
+      defaultAspect: '970/250',
+      css: 'position:relative;width:100%;background-size:cover;background-position:center;',
+    },
   };
 
   function escapeAttr(val) {
@@ -398,6 +433,7 @@
       box.style.cssText = 'width:' + width + 'px;height:' + height + 'px;aspect-ratio:' + width + '/' + height + ';overflow:hidden';
       box.innerHTML = stripInlineScripts(decision.html || '');
       mount.append(box);
+      wireRichMediaControls(box, decision, endpoint);
       return box;
     }
     var iframe = document.createElement('iframe');
@@ -456,6 +492,82 @@
       container[bridgeKey] = handler;
     }
     return iframe;
+  }
+
+  function emitInteractionBeacon(endpoint, beaconUrl, proof, interactionName) {
+    if (!beaconUrl && !endpoint) return;
+    if (typeof fetch !== 'function') return;
+    var url = beaconUrl || (String(endpoint).replace(/\/$/, '') + SDK_PATHS.events);
+    try {
+      void fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        keepalive: true,
+        body: JSON.stringify({
+          request_id: proof && proof.rid ? proof.rid : '',
+          event_type: 'interaction',
+          interaction: interactionName,
+          exp: proof && proof.exp ? proof.exp : '',
+          sig: proof && proof.sig ? proof.sig : '',
+        }),
+      });
+    } catch (_) {
+      // ignore beacon errors
+    }
+  }
+
+  function wireRichMediaControls(rootNode, decision, endpoint) {
+    if (!rootNode || typeof rootNode.querySelector !== 'function') return;
+    var tplEl = rootNode.querySelector('[data-adsos-template]');
+    if (!tplEl) return;
+    var tpl = tplEl.getAttribute('data-adsos-template');
+    var beaconUrl = tplEl.getAttribute('data-adsos-beacon') || '';
+    var proof = decision && decision.trackers && decision.trackers.impression
+      ? parseProofFromUrl(decision.trackers.impression)
+      : { rid: decision && decision.requestId ? decision.requestId : '', exp: '', sig: '' };
+
+    if (tpl === 'expandable') {
+      var btn = tplEl.querySelector('.adsos-rm-expand-btn');
+      var expanded = false;
+      var ch = parseInt(tplEl.getAttribute('data-collapsed-height') || '90', 10);
+      var eh = parseInt(tplEl.getAttribute('data-expanded-height') || '320', 10);
+      if (btn) {
+        btn.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          expanded = !expanded;
+          tplEl.style.height = (expanded ? eh : ch) + 'px';
+          btn.textContent = expanded ? 'Collapse' : 'Expand';
+          emitInteractionBeacon(endpoint, beaconUrl, proof, expanded ? 'expand' : 'collapse');
+        });
+      }
+    } else if (tpl === 'carousel') {
+      var track = tplEl.querySelector('.adsos-rm-carousel-track');
+      if (track) {
+        track.addEventListener('scroll', function () {
+          emitInteractionBeacon(endpoint, beaconUrl, proof, 'carousel_slide');
+        }, { passive: true });
+      }
+    } else if (tpl === 'parallax' || tpl === 'interscroller') {
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        var fired = false;
+        window.addEventListener('scroll', function () {
+          if (fired) return;
+          fired = true;
+          emitInteractionBeacon(endpoint, beaconUrl, proof, tpl + '_scroll');
+        }, { passive: true });
+      }
+    } else if (tpl === 'skin_wallpaper' && typeof document !== 'undefined' && document.body) {
+      var wpImg = tplEl.getAttribute('data-wallpaper-image');
+      var wpColor = tplEl.getAttribute('data-wallpaper-color');
+      if (wpColor) document.body.style.backgroundColor = wpColor;
+      if (wpImg) {
+        document.body.style.backgroundImage = 'url("' + wpImg + '")';
+        document.body.style.backgroundRepeat = 'no-repeat';
+        document.body.style.backgroundPosition = 'top center';
+      }
+      emitInteractionBeacon(endpoint, beaconUrl, proof, 'skin_wallpaper_apply');
+    }
   }
 
   /**

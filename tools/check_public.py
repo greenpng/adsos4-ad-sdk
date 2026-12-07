@@ -48,7 +48,7 @@ def check(root):
                     errors.append("private source outside approved projection: " + rel)
             else:
                 v3_ok = origin.startswith(("modules/ad-suite/sdk/", "modules/ad-suite/web/sdk/")) and rel == "legacy-v3/" + origin
-                v4_ok = origin.startswith(("src/sdks/", "src/websdk/assets/")) and rel == "v4/" + origin[len("src/"):]
+                v4_ok = origin.startswith(("src/sdks/", "src/websdk/assets/", "src/plugins/")) and rel == "v4/" + origin[len("src/"):]
                 if not (v3_ok or v4_ok):
                     errors.append("private source outside approved projection: " + rel)
         elif item["type"] != "distribution" or rel not in distribution:
