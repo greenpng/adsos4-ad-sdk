@@ -111,6 +111,27 @@
     if (schain) {
       payload.schain = schain;
     }
+    if (Array.isArray(ortb2.bcat) && ortb2.bcat.length > 0) {
+      payload.bcat = ortb2.bcat.slice();
+    } else if (Array.isArray(first.bcat) && first.bcat.length > 0) {
+      payload.bcat = first.bcat.slice();
+    }
+    if (Array.isArray(ortb2.badv) && ortb2.badv.length > 0) {
+      payload.badv = ortb2.badv.slice();
+    } else if (Array.isArray(first.badv) && first.badv.length > 0) {
+      payload.badv = first.badv.slice();
+    }
+    if (Array.isArray(ortb2.bapp) && ortb2.bapp.length > 0) {
+      payload.bapp = ortb2.bapp.slice();
+    } else if (Array.isArray(first.bapp) && first.bapp.length > 0) {
+      payload.bapp = first.bapp.slice();
+    }
+    if (ortb2.site && Array.isArray(ortb2.site.cat) && ortb2.site.cat.length > 0) {
+      payload.siteCategories = ortb2.site.cat.slice();
+    }
+    if (typeof document !== 'undefined' && document.title) {
+      payload.pageTitle = String(document.title).slice(0, 256);
+    }
     return {
       method: 'POST',
       url: url,
@@ -139,16 +160,116 @@
       };
       if (b.vastXml) item.vastXml = b.vastXml;
       if (b.native) item.native = b.native;
+      if (b.nurl) item.nurl = b.nurl;
+      if (b.trackers) item.trackers = b.trackers;
       return item;
     });
   }
 
+  function hasSyncConsent(gdprConsent, uspConsent, gppConsent) {
+    if (typeof navigator !== 'undefined' && navigator.globalPrivacyControl === true) {
+      return false;
+    }
+    if (gdprConsent && gdprConsent.gdprApplies === true) {
+      if (!gdprConsent.consentString) return false;
+      var pc = gdprConsent.vendorData && gdprConsent.vendorData.purpose && gdprConsent.vendorData.purpose.consents;
+      if (pc && pc[1] === false) return false;
+    }
+    if (uspConsent && typeof uspConsent === 'string' && uspConsent.length >= 3 && uspConsent[2].toUpperCase() === 'Y') {
+      return false;
+    }
+    if (gppConsent && gppConsent.gppString && Array.isArray(gppConsent.applicableSections) && gppConsent.applicableSections.length === 0) {
+      return false;
+    }
+    return true;
+  }
+
+  function getUserSyncs(syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent) {
+    if (!hasSyncConsent(gdprConsent, uspConsent, gppConsent)) {
+      return [];
+    }
+    var syncs = [];
+    if (Array.isArray(serverResponses)) {
+      for (var i = 0; i < serverResponses.length; i++) {
+        var body = serverResponses[i] && serverResponses[i].body;
+        if (body && Array.isArray(body.userSyncs)) {
+          for (var j = 0; j < body.userSyncs.length; j++) {
+            var s = body.userSyncs[j];
+            if (!s || !s.url) continue;
+            if (s.type === 'iframe' && syncOptions && syncOptions.iframeEnabled) {
+              syncs.push({ type: 'iframe', url: s.url });
+            } else if ((!s.type || s.type === 'image') && syncOptions && syncOptions.pixelEnabled) {
+              syncs.push({ type: 'image', url: s.url });
+            }
+          }
+        }
+      }
+    }
+    return syncs;
+  }
+
+  function fireBeacon(url, body) {
+    if (!url || typeof url !== 'string') return false;
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+        return navigator.sendBeacon(url, body ? JSON.stringify(body) : '');
+      }
+      if (typeof fetch === 'function') {
+        var opts = body
+          ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true }
+          : { method: 'GET', keepalive: true };
+        fetch(url, opts).catch(function () {});
+        return true;
+      }
+      if (!body && typeof Image !== 'undefined') {
+        var img = new Image();
+        img.src = url;
+        return true;
+      }
+    } catch (_) {
+      return false;
+    }
+    return false;
+  }
+
+  function onBidWon(bid) {
+    if (!bid) return;
+    var winUrl = bid.nurl || (bid.trackers && bid.trackers.impression) || (bid.meta && bid.meta.winNoticeUrl) || '';
+    if (winUrl) {
+      fireBeacon(winUrl);
+    }
+  }
+
+  function onTimeout(timeoutData) {
+    if (!timeoutData) return;
+    var first = Array.isArray(timeoutData) ? timeoutData[0] : timeoutData;
+    var telemetryUrl = first && first.params && first.params.telemetryUrl;
+    if (telemetryUrl) {
+      fireBeacon(telemetryUrl, { event: 'timeout', bidder: 'adsos', timeoutData: timeoutData });
+    }
+  }
+
+  function onBidderError(errorData) {
+    if (!errorData) return;
+    var br = errorData.bidderRequest;
+    var first = br && Array.isArray(br.bids) && br.bids[0];
+    var telemetryUrl = (first && first.params && first.params.telemetryUrl) || (errorData.params && errorData.params.telemetryUrl);
+    if (telemetryUrl) {
+      fireBeacon(telemetryUrl, { event: 'bidder_error', bidder: 'adsos', status: errorData.error && errorData.error.status });
+    }
+  }
+
   var adsosBidAdapter = {
     code: 'adsos',
+    gvlid: 755,
     supportedMediaTypes: ['banner', 'native', 'video'],
     isBidRequestValid: isBidRequestValid,
     buildRequests: buildRequests,
     interpretResponse: interpretResponse,
+    getUserSyncs: getUserSyncs,
+    onBidWon: onBidWon,
+    onTimeout: onTimeout,
+    onBidderError: onBidderError,
   };
 
   return { adsosBidAdapter: adsosBidAdapter };

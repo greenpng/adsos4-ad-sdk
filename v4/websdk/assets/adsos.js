@@ -26,10 +26,45 @@
     vastEvent: '/v1/vast/event',
     sandboxFrame: '/v1/sandbox/frame',
     amp: '/v1/amp',
+    ampRtc: '/v1/amp/rtc',
     openrtb2Prebid: '/v1/openrtb2/prebid',
     prebidBid: '/v1/prebid/bid',
     reservationRelease: '/v1/reservations/release',
+    pushVapidKey: '/v1/push/vapid-public-key',
+    pushSubscribe: '/v1/push/subscribe',
+    pushUnsubscribe: '/v1/push/unsubscribe',
+    pushEvent: '/v1/push/event',
+    verificationEvents: '/v1/verification/events',
+    iabCategories: '/v1/taxonomy/iab-categories',
+    sw: '/sdk/adsos-sw.js',
   };
+
+  function collectContextualSignals() {
+    var out = { pageTitle: '', metaKeywords: [], pageSnippet: '' };
+    if (typeof document === 'undefined') return out;
+    if (document.title) out.pageTitle = String(document.title).slice(0, 256);
+    if (typeof document.querySelector === 'function') {
+      var mk = document.querySelector('meta[name="keywords"]');
+      if (mk && mk.getAttribute) {
+        var raw = mk.getAttribute('content') || '';
+        out.metaKeywords = raw.split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 20);
+      }
+      var desc = document.querySelector('meta[name="description"]');
+      if (desc && desc.getAttribute) {
+        out.pageSnippet = String(desc.getAttribute('content') || '').slice(0, 512);
+      }
+    }
+    return out;
+  }
+
+  function urlBase64ToUint8Array(base64String) {
+    var padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    var base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    var rawData = typeof atob === 'function' ? atob(base64) : Buffer.from(base64, 'base64').toString('binary');
+    var outputArray = new Uint8Array(rawData.length);
+    for (var i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+    return outputArray;
+  }
 
   var SANDBOX_MSG_SCHEMA = 'adsos.sandbox.v1';
 
@@ -794,6 +829,7 @@
       var c = ctx || {};
       var requestId = c.requestId || randomId('req');
       var probe = await collectProbeEvidence(config, c);
+      var pageCtx = collectContextualSignals();
       var payload = {
         requestId: requestId,
         siteId: config.siteId,
@@ -804,6 +840,12 @@
         device: c.device || {},
         geo: c.geo || {},
         keywords: c.keywords || [],
+        pageTitle: c.pageTitle || pageCtx.pageTitle || undefined,
+        metaKeywords: c.metaKeywords || (pageCtx.metaKeywords.length ? pageCtx.metaKeywords : undefined),
+        pageSnippet: c.pageSnippet || pageCtx.pageSnippet || undefined,
+        bcat: Array.isArray(c.bcat) ? c.bcat : undefined,
+        badv: Array.isArray(c.badv) ? c.badv : undefined,
+        bapp: Array.isArray(c.bapp) ? c.bapp : undefined,
         consent: normalizeConsent(c.consent || config.consent),
         userKey: c.userKey || '',
         sessionId: c.sessionId || '',
@@ -938,11 +980,48 @@
       return send(SDK_PATHS.spc, payload, 'POST');
     }
 
+    async function subscribePush(opts) {
+      var o = opts || {};
+      if (!o.consentGranted) return { ok: false, error: 'consent_required' };
+      var sub = o.subscription;
+      if (!sub && typeof navigator !== 'undefined' && navigator.serviceWorker && typeof PushManager !== 'undefined') {
+        var keyRes = await send(SDK_PATHS.pushVapidKey + (o.brandId ? '?brand_id=' + encodeURIComponent(o.brandId) : ''), undefined, 'GET');
+        if (!keyRes.ok || !keyRes.data || !keyRes.data.public_key_b64url) return keyRes;
+        var reg = await navigator.serviceWorker.register(o.swPath || SDK_PATHS.sw);
+        var pmSub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(keyRes.data.public_key_b64url),
+        });
+        sub = pmSub.toJSON();
+      }
+      if (!sub || !sub.endpoint) return { ok: false, error: 'subscription_unavailable' };
+      return send(SDK_PATHS.pushSubscribe, {
+        brand_id: o.brandId || '',
+        endpoint_url: sub.endpoint,
+        keys: sub.keys || {},
+        zone_id: config.zoneId || '',
+        campaign_id: o.campaignId || '',
+        consent_granted: true,
+        topics: Array.isArray(o.topics) ? o.topics : undefined,
+      }, 'POST');
+    }
+
+    async function unsubscribePush(opts) {
+      var o = opts || {};
+      return send(SDK_PATHS.pushUnsubscribe, {
+        brand_id: o.brandId || '',
+        subscription_id: o.subscriptionId || '',
+        endpoint_url: o.endpointUrl || '',
+      }, 'DELETE');
+    }
+
     return {
       version: SDK_VERSION,
       fetchConfig: fetchConfig,
       requestAd: requestAd,
       requestSpc: requestSpc,
+      subscribePush: subscribePush,
+      unsubscribePush: unsubscribePush,
       trackBatch: trackBatch,
       trackImpression: trackImpression,
       trackViewability: trackViewability,
@@ -1021,5 +1100,6 @@
     buildFormatTemplate: buildFormatTemplate,
     buildSandboxFrameUrl: buildSandboxFrameUrl,
     verifySandboxMessage: verifySandboxMessage,
+    collectContextualSignals: collectContextualSignals,
   };
 });
