@@ -288,12 +288,36 @@
 
   var VERIFY_WRAPPER_PATH = '/sdk/adsos-verify-wrapper.js';
 
+  function sanitizeSafeHref(raw) {
+    if (raw === null || raw === undefined) return '';
+    var s = String(raw).trim();
+    if (!s) return '';
+    if (/[\u0000-\u001F\u007F]/.test(s)) return '';
+    if (s.charAt(0) === '/') {
+      if (s.charAt(1) === '/' || s.charAt(1) === '\\') return '';
+      return s;
+    }
+    if (!/^https?:\/\//i.test(s)) return '';
+    if (typeof URL === 'function') {
+      try {
+        var parsed = new URL(s);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+        if (!parsed.host) return '';
+        return parsed.toString();
+      } catch (_) {
+        return '';
+      }
+    }
+    return s;
+  }
+
   function stripInlineScripts(html) {
     return String(html || '')
       .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')
       .replace(/<script\b[^>]*\/?>/gi, '')
       .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-      .replace(/(href|src|action|formaction)\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*'|javascript:[^\s>]*)/gi, '$1="#"');
+      .replace(/(href|action|formaction)\s*=\s*(?:"[\s\u0000-\u001F]*(?:javascript|data|vbscript)\s*:[^"]*"|'[\s\u0000-\u001F]*(?:javascript|data|vbscript)\s*:[^']*'|[\s\u0000-\u001F]*(?:javascript|data|vbscript)\s*:[^\s>]*)/gi, '$1="#"')
+      .replace(/src\s*=\s*(?:"[\s\u0000-\u001F]*(?:javascript|vbscript|data\s*:\s*text\/html)\s*:?[^"]*"|'[\s\u0000-\u001F]*(?:javascript|vbscript|data\s*:\s*text\/html)\s*:?[^']*'|[\s\u0000-\u001F]*(?:javascript|vbscript)\s*:[^\s>]*)/gi, 'src="#"');
   }
 
   function stripExternalScripts(html) {
@@ -333,15 +357,24 @@
 
   function resolveOriginUrl(pathOrUrl, endpoint) {
     var val = String(pathOrUrl || '').trim();
-    if (val && (val.indexOf('http://') === 0 || val.indexOf('https://') === 0)) {
-      return val;
+    if (/[\u0000-\u001F\u007F]/.test(val)) return '';
+    if (val && /^https?:\/\//i.test(val)) {
+      return sanitizeSafeHref(val);
+    }
+    if (val && val.charAt(0) !== '/') {
+      if (/^[a-z][a-z0-9+.-]*:/i.test(val)) return '';
+    }
+    if (val && val.charAt(0) === '/' && (val.charAt(1) === '/' || val.charAt(1) === '\\')) {
+      return '';
     }
     if (endpoint) {
       try {
-        return new URL(val || '/', endpoint).toString();
+        var resolved = new URL(val || '/', endpoint);
+        if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return '';
+        return resolved.toString();
       } catch (_) {}
     }
-    return val;
+    return sanitizeSafeHref(val);
   }
 
   function resolveVerificationConfig(decision, endpoint, rawHtml) {
@@ -623,7 +656,11 @@
       return null;
     }
     var c = decision.compliance;
-    if (!c.ad_label_required && !c.one_click_close_required && !c.why_this_ad_required && !c.ai_generated && !c.do_not_sell_link) {
+    var safeWhyUrl = c.why_this_ad_required ? sanitizeSafeHref(c.why_this_ad_url) : '';
+    var dnsIsBool = c.do_not_sell_link === true;
+    var safeDnsUrl = typeof c.do_not_sell_link === 'string' ? sanitizeSafeHref(c.do_not_sell_link) : '';
+    var showDns = dnsIsBool || Boolean(safeDnsUrl);
+    if (!c.ad_label_required && !c.one_click_close_required && !safeWhyUrl && !c.ai_generated && !showDns) {
       return null;
     }
     var bar = document.createElement('div');
@@ -644,9 +681,9 @@
     bar.appendChild(left);
     var right = document.createElement('span');
     right.style.cssText = 'display:inline-flex;align-items:center;gap:8px;';
-    if (c.why_this_ad_required && c.why_this_ad_url) {
+    if (safeWhyUrl) {
       var why = document.createElement('a');
-      why.href = String(c.why_this_ad_url);
+      why.href = safeWhyUrl;
       why.target = '_blank';
       why.rel = 'noopener noreferrer';
       why.textContent = '?';
@@ -654,7 +691,16 @@
       why.style.cssText = 'color:#1d4ed8;text-decoration:underline;font-weight:700;min-width:24px;min-height:24px;display:inline-flex;align-items:center;justify-content:center;';
       right.appendChild(why);
     }
-    if (c.do_not_sell_link) {
+    if (safeDnsUrl) {
+      var dnsLink = document.createElement('a');
+      dnsLink.href = safeDnsUrl;
+      dnsLink.target = '_blank';
+      dnsLink.rel = 'noopener noreferrer';
+      dnsLink.textContent = 'Do Not Sell';
+      dnsLink.setAttribute('aria-label', 'Do Not Sell or Share My Personal Information');
+      dnsLink.style.cssText = 'color:#1d4ed8;text-decoration:underline;font-size:11px;min-height:24px;display:inline-flex;align-items:center;';
+      right.appendChild(dnsLink);
+    } else if (dnsIsBool) {
       var dns = document.createElement('button');
       dns.type = 'button';
       dns.textContent = 'Do Not Sell';
@@ -735,7 +781,11 @@
 
     if (decision.bundleUrl) {
       if (!endpoint) throw new Error('adsos: bundle creative requires endpoint');
-      iframe.src = new URL(String(decision.bundleUrl).replace(/\/+$/, '') + '/index.html', endpoint).toString();
+      var bundleParsed = new URL(String(decision.bundleUrl).replace(/\/+$/, '') + '/index.html', endpoint);
+      if (bundleParsed.protocol !== 'http:' && bundleParsed.protocol !== 'https:') {
+        throw new Error('adsos: unsafe bundleUrl scheme');
+      }
+      iframe.src = bundleParsed.toString();
       mount.append(iframe);
       if (!opts.deferVerification) {
         attachParentVerification(mount, decision, endpoint);
