@@ -280,6 +280,8 @@
     };
   }
 
+  var VERIFY_WRAPPER_PATH = '/sdk/adsos-verify-wrapper.js';
+
   function stripInlineScripts(html) {
     return String(html || '')
       .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')
@@ -288,10 +290,85 @@
       .replace(/(href|src|action|formaction)\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*'|javascript:[^\s>]*)/gi, '$1="#"');
   }
 
+  function stripExternalScripts(html) {
+    return String(html || '')
+      .replace(/<script\b(?=[^>]*\bsrc\s*=)[^>]*>(?:[\s\S]*?<\/script\s*>)?/gi, '');
+  }
+
+  function readHtmlAttr(tag, attrName) {
+    var re = new RegExp('\\b' + attrName + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))', 'i');
+    var m = re.exec(tag);
+    if (!m) return '';
+    return String(m[1] !== undefined ? m[1] : (m[2] !== undefined ? m[2] : (m[3] || '')));
+  }
+
+  function extractVerificationFromHtml(html) {
+    var raw = String(html || '');
+    var re = /<script\b(?=[^>]*\bsrc\s*=[^>]*adsos-verify-wrapper\.js)[^>]*>(?:[\s\S]*?<\/script\s*>)?/i;
+    var m = re.exec(raw);
+    if (!m) return null;
+    var tag = m[0];
+    var src = readHtmlAttr(tag, 'src');
+    var requestId = readHtmlAttr(tag, 'data-adsos-request');
+    if (!requestId) return null;
+    var vendorsRaw = readHtmlAttr(tag, 'data-adsos-vendors') || 'omid';
+    var vendors = vendorsRaw.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+    return {
+      enabled: true,
+      brand_id: readHtmlAttr(tag, 'data-adsos-brand'),
+      request_id: requestId,
+      campaign_id: readHtmlAttr(tag, 'data-adsos-campaign'),
+      creative_id: readHtmlAttr(tag, 'data-adsos-creative'),
+      vendors: vendors.length ? vendors : ['omid'],
+      script_url: src,
+      endpoint: readHtmlAttr(tag, 'data-adsos-endpoint'),
+    };
+  }
+
+  function resolveOriginUrl(pathOrUrl, endpoint) {
+    var val = String(pathOrUrl || '').trim();
+    if (val && (val.indexOf('http://') === 0 || val.indexOf('https://') === 0)) {
+      return val;
+    }
+    if (endpoint) {
+      try {
+        return new URL(val || '/', endpoint).toString();
+      } catch (_) {}
+    }
+    return val;
+  }
+
+  function resolveVerificationConfig(decision, endpoint, rawHtml) {
+    var d = decision || {};
+    var v = (d.verification && typeof d.verification === 'object' && d.verification.enabled !== false)
+      ? d.verification
+      : extractVerificationFromHtml(rawHtml !== undefined ? rawHtml : d.html);
+    if (!v) return null;
+    var requestId = v.request_id || v.requestId || d.requestId || '';
+    if (!requestId) return null;
+    var vendors = Array.isArray(v.vendors) && v.vendors.length ? v.vendors.slice() : ['omid'];
+    var epFallback = v.endpoint || SDK_PATHS.verificationEvents;
+    if (!v.endpoint && v.script_url && (v.script_url.indexOf('http://') === 0 || v.script_url.indexOf('https://') === 0)) {
+      try {
+        epFallback = new URL(v.script_url).origin + SDK_PATHS.verificationEvents;
+      } catch (_) {}
+    }
+    return {
+      brandId: v.brand_id || v.brandId || '',
+      requestId: requestId,
+      campaignId: v.campaign_id || v.campaignId || d.campaignId || '',
+      creativeId: v.creative_id || v.creativeId || d.creativeId || '',
+      vendors: vendors,
+      scriptUrl: resolveOriginUrl(v.script_url || VERIFY_WRAPPER_PATH, endpoint),
+      endpoint: resolveOriginUrl(epFallback, endpoint),
+    };
+  }
+
   function wrapSandboxDocument(html, width, height, requestId) {
     var csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data:; media-src https: data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'";
     var bridgeOrigin = typeof location !== 'undefined' && location.origin && location.origin !== 'null' ? location.origin : '*';
     var ridLit = JSON.stringify(String(requestId || ''));
+    var sanitizedHtml = stripExternalScripts(html);
     var bridge =
       '<script>(function(){document.addEventListener("click",function(ev){' +
       'var a=ev.target&&ev.target.closest?ev.target.closest("a"):null;if(!a)return;' +
@@ -311,7 +388,7 @@
       '/' +
       height +
       ';overflow:hidden}</style></head><body>' +
-      String(html || '') +
+      sanitizedHtml +
       bridge +
       '</body></html>'
     );
@@ -441,6 +518,100 @@
     }
   }
 
+  var verifyScriptPromises = {};
+
+  function loadVerifyWrapperScript(scriptUrl) {
+    if (typeof globalThis !== 'undefined' && globalThis.AdsOSVerify && typeof globalThis.AdsOSVerify.observeElementVerification === 'function') {
+      return Promise.resolve(globalThis.AdsOSVerify);
+    }
+    if (!scriptUrl || typeof document === 'undefined' || !document.head || typeof document.createElement !== 'function') {
+      return Promise.resolve(null);
+    }
+    if (verifyScriptPromises[scriptUrl]) return verifyScriptPromises[scriptUrl];
+    verifyScriptPromises[scriptUrl] = new Promise(function (resolve) {
+      var sc = document.createElement('script');
+      sc.async = true;
+      sc.src = scriptUrl;
+      sc.onload = function () {
+        resolve((typeof globalThis !== 'undefined' && globalThis.AdsOSVerify) ? globalThis.AdsOSVerify : null);
+      };
+      sc.onerror = function () {
+        resolve(null);
+      };
+      document.head.appendChild(sc);
+    });
+    return verifyScriptPromises[scriptUrl];
+  }
+
+  function observeVerificationFallback(targetEl, vcfg) {
+    if (!targetEl || !vcfg || !vcfg.endpoint || !vcfg.requestId) return function () {};
+    if (typeof fetch !== 'function') return function () {};
+    var sent = false;
+    function sendAll(viewTimeMs) {
+      if (sent) return;
+      sent = true;
+      vcfg.vendors.forEach(function (vendor) {
+        try {
+          void fetch(vcfg.endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            keepalive: true,
+            body: JSON.stringify({
+              brand_id: vcfg.brandId || '',
+              request_id: vcfg.requestId || '',
+              campaign_id: vcfg.campaignId || '',
+              creative_id: vcfg.creativeId || '',
+              vendor: vendor,
+              viewable: true,
+              view_time_ms: Math.max(0, Math.round(viewTimeMs || 0)),
+              brand_safe: true,
+              invalid_traffic: Boolean(typeof navigator !== 'undefined' && navigator.webdriver),
+            }),
+          });
+        } catch (_) {}
+      });
+    }
+    if (typeof IntersectionObserver === 'undefined') {
+      sendAll(1000);
+      return function () {};
+    }
+    var obs = observeContinuousViewability(targetEl, {
+      onViewable: function (_ratioBps, elapsedMs) {
+        sendAll(elapsedMs);
+      },
+    }, { threshold: 0.5, minVisibleMs: 1000, clockMarginMs: 0 });
+    return function () {
+      if (obs && typeof obs.disconnect === 'function') obs.disconnect();
+    };
+  }
+
+  function attachParentVerification(targetEl, decision, endpoint) {
+    if (!targetEl || typeof document === 'undefined') return function () {};
+    var vcfg = resolveVerificationConfig(decision, endpoint);
+    if (!vcfg) return function () {};
+    var cancelled = false;
+    var cleanup = null;
+    void loadVerifyWrapperScript(vcfg.scriptUrl).then(function (api) {
+      if (cancelled) return;
+      if (api && typeof api.observeElementVerification === 'function') {
+        cleanup = api.observeElementVerification(targetEl, {
+          endpoint: vcfg.endpoint,
+          brandId: vcfg.brandId,
+          requestId: vcfg.requestId,
+          campaignId: vcfg.campaignId,
+          creativeId: vcfg.creativeId,
+          vendors: vcfg.vendors,
+        });
+      } else {
+        cleanup = observeVerificationFallback(targetEl, vcfg);
+      }
+    });
+    return function () {
+      cancelled = true;
+      if (typeof cleanup === 'function') cleanup();
+    };
+  }
+
   function renderAd(container, decision, endpoint, options) {
     var width = decision.width && decision.width > 0 ? decision.width : 300;
     var height = decision.height && decision.height > 0 ? decision.height : 250;
@@ -461,7 +632,8 @@
       container.append(wrapper);
       mount = wrapper;
     }
-    if (decision.sandbox === false) {
+    var useSandbox = opts.sandbox === true || decision.sandbox !== false;
+    if (!useSandbox) {
       var box = document.createElement('div');
       box.setAttribute('data-testid', 'adsos-inline-creative');
       box.setAttribute('data-isolation', 'inline');
@@ -469,6 +641,9 @@
       box.innerHTML = stripInlineScripts(decision.html || '');
       mount.append(box);
       wireRichMediaControls(box, decision, endpoint);
+      if (!opts.deferVerification) {
+        attachParentVerification(mount, decision, endpoint);
+      }
       return box;
     }
     var iframe = document.createElement('iframe');
@@ -489,6 +664,9 @@
       if (!endpoint) throw new Error('adsos: bundle creative requires endpoint');
       iframe.src = new URL(String(decision.bundleUrl).replace(/\/+$/, '') + '/index.html', endpoint).toString();
       mount.append(iframe);
+      if (!opts.deferVerification) {
+        attachParentVerification(mount, decision, endpoint);
+      }
       return iframe;
     }
     if (remoteFrameUrl) {
@@ -525,6 +703,9 @@
       };
       window.addEventListener('message', handler);
       container[bridgeKey] = handler;
+    }
+    if (!opts.deferVerification) {
+      attachParentVerification(mount, decision, endpoint);
     }
     return iframe;
   }
@@ -1049,13 +1230,15 @@
           return res;
         }
         var d = res.data.decision;
-        var node = sdk.renderAd(slot, d, config.renderOptions);
+        var renderOpts = Object.assign({}, config.renderOptions || {}, { deferVerification: true });
+        var node = sdk.renderAd(slot, d, renderOpts);
         slot.setAttribute('data-campaign-id', d.campaignId || '');
         observeAdRender(node, {
           onLoaded: function () {
             slot.setAttribute('data-filled', '1');
             slot.setAttribute('data-rendered', '1');
             void sdk.trackImpression({ rendered: true });
+            attachParentVerification(slot, d, config.endpoint);
             var area = (d.width || 300) * (d.height || 250);
             var isVideo = d.kind === 'video';
             observeContinuousViewability(slot, {
@@ -1097,6 +1280,9 @@
     observeAdRender: observeAdRender,
     renderAd: renderAd,
     wrapSandboxDocument: wrapSandboxDocument,
+    stripExternalScripts: stripExternalScripts,
+    extractVerificationFromHtml: extractVerificationFromHtml,
+    resolveVerificationConfig: resolveVerificationConfig,
     buildFormatTemplate: buildFormatTemplate,
     buildSandboxFrameUrl: buildSandboxFrameUrl,
     verifySandboxMessage: verifySandboxMessage,

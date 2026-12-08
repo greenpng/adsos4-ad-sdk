@@ -106,6 +106,7 @@
         .filter(Boolean);
       var target = sc.parentElement || sc;
       var src = sc.getAttribute('src') || '';
+      var epAttr = sc.getAttribute('data-adsos-endpoint') || '';
       var base = '';
       try {
         if (src.indexOf('http://') === 0 || src.indexOf('https://') === 0) {
@@ -113,7 +114,7 @@
         }
       } catch (e) {}
       observeElementVerification(target, {
-        endpoint: base + '/v1/verification/events',
+        endpoint: epAttr || (base + '/v1/verification/events'),
         brandId: sc.getAttribute('data-adsos-brand') || '',
         requestId: sc.getAttribute('data-adsos-request') || '',
         campaignId: sc.getAttribute('data-adsos-campaign') || '',
