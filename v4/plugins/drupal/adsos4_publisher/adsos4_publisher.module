@@ -1,0 +1,48 @@
+<?php
+/**
+ * @file
+ * AdsOS 4.0 Publisher Drupal Module (MIT License).
+ */
+declare(strict_types=1);
+
+function adsos4_publisher_get_settings(): array {
+  $cfg = \Drupal::config('adsos4_publisher.settings');
+  $defaultZone = (string) ($cfg->get('default_zone_id') ?: $cfg->get('zone_id') ?: '');
+  $cmpEnabled = $cfg->get('cmp_enabled') !== NULL ? (bool) $cfg->get('cmp_enabled') : TRUE;
+  $antiAdblock = $cfg->get('anti_adblock_proxy') !== NULL ? (bool) $cfg->get('anti_adblock_proxy') : TRUE;
+  return [
+    'brand_id' => (string) ($cfg->get('brand_id') ?: 'br_default'),
+    'site_id' => (string) ($cfg->get('site_id') ?: ''),
+    'default_zone_id' => $defaultZone,
+    'display_origin' => rtrim((string) ($cfg->get('display_origin') ?: ''), '/'),
+    'publisher_api_origin' => rtrim((string) ($cfg->get('publisher_api_origin') ?: ''), '/'),
+    'locale' => (string) ($cfg->get('locale') ?: 'auto'),
+    'cmp_enabled' => $cmpEnabled,
+    'cmp_mode' => $cmpEnabled ? (string) ($cfg->get('cmp_mode') ?: 'auto') : 'off',
+    'anti_adblock_proxy' => $antiAdblock,
+  ];
+}
+
+function adsos4_publisher_page_attachments(array &$attachments): void {
+  $cfg = adsos4_publisher_get_settings();
+  $origin = $cfg['display_origin'];
+  $zoneId = $cfg['default_zone_id'];
+  if ($origin === '' || $zoneId === '') {
+    return;
+  }
+  $attachments['#attached']['html_head'][] = [
+    [
+      '#tag' => 'script',
+      '#attributes' => [
+        'async' => TRUE,
+        'src' => $origin . '/sdk/adsos4-universal.js',
+        'data-brand' => $cfg['brand_id'],
+        'data-site' => $cfg['site_id'],
+        'data-zone' => $zoneId,
+        'data-cmp' => $cfg['cmp_mode'],
+        'data-locale' => $cfg['locale'],
+      ],
+    ],
+    'adsos4_universal',
+  ];
+}

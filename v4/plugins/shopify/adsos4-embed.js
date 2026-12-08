@@ -1,4 +1,4 @@
-/* AdsOS 4 Shopify Theme App Extension Embed Script */
+/* AdsOS 4 Shopify Theme App Extension Embed Script — MIT License */
 (function (root) {
   'use strict';
 
@@ -24,6 +24,7 @@
     return {
       shopDomain: root.Shopify && root.Shopify.shop ? String(root.Shopify.shop) : (typeof location !== 'undefined' ? location.hostname : ''),
       currency: root.Shopify && root.Shopify.currency && root.Shopify.currency.active ? String(root.Shopify.currency.active) : 'USD',
+      locale: root.Shopify && root.Shopify.locale ? String(root.Shopify.locale) : 'auto',
       pageType: page.pageType || 'page',
       productId: product.id ? String(product.id) : '',
       sku: sku,
@@ -31,22 +32,78 @@
     };
   }
 
-  function bootShopifyEmbed(config) {
+  function normalizeConfig(config) {
     var cfg = config || (root.__ADSOS4_SHOPIFY_CONFIG__ || {});
-    var endpoint = String(cfg.endpoint || cfg.displayOrigin || '').replace(/\/$/, '');
-    if (!endpoint) return;
     var ctx = extractShopifyContext();
-    var brandId = String(cfg.brandId || cfg.brand_id || '');
+    var displayOrigin = String(cfg.display_origin || cfg.displayOrigin || cfg.endpoint || '').replace(/\/$/, '');
+    var publisherApiOrigin = String(cfg.publisher_api_origin || cfg.publisherApiOrigin || displayOrigin).replace(/\/$/, '');
+    var brandId = String(cfg.brand_id || cfg.brandId || 'br_default');
+    var siteId = String(cfg.site_id || cfg.siteId || ctx.shopDomain || '');
+    var defaultZoneId = String(cfg.default_zone_id || cfg.defaultZoneId || cfg.zoneId || '');
+    var zoneId = String(cfg.zoneId || defaultZoneId);
+    var locale = String(cfg.locale || ctx.locale || 'auto');
+    var cmpEnabled = cfg.cmp_enabled !== undefined ? Boolean(cfg.cmp_enabled) : (cfg.cmpEnabled !== undefined ? Boolean(cfg.cmpEnabled) : cfg.cmpMode !== 'off');
+    var cmpMode = cmpEnabled ? String(cfg.cmpMode || 'auto') : 'off';
+    var antiAdblockProxy = cfg.anti_adblock_proxy !== undefined ? Boolean(cfg.anti_adblock_proxy) : Boolean(cfg.antiAdblockProxy);
+    return {
+      ctx: ctx,
+      displayOrigin: displayOrigin,
+      publisherApiOrigin: publisherApiOrigin,
+      brandId: brandId,
+      siteId: siteId,
+      defaultZoneId: defaultZoneId,
+      zoneId: zoneId,
+      locale: locale,
+      cmpEnabled: cmpEnabled,
+      cmpMode: cmpMode,
+      antiAdblockProxy: antiAdblockProxy,
+      slot: cfg.slot,
+      proxyBase: antiAdblockProxy ? String(cfg.proxyBase || '/apps/adsos4').replace(/\/$/, '') : displayOrigin
+    };
+  }
 
-    loadScript(endpoint + '/sdk/adsos-rt.js', function () {
+  function syncAdsTxt(config, fetchImpl) {
+    var norm = normalizeConfig(config);
+    var fn = fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fn || !norm.publisherApiOrigin || !norm.siteId) {
+      return Promise.resolve('');
+    }
+    var url = norm.publisherApiOrigin + '/v1/sites/' + encodeURIComponent(norm.siteId) + '/ads-txt';
+    return fn(url, {
+      method: 'GET',
+      headers: {
+        'Accept': 'text/plain',
+        'X-AdsOS-Brand-ID': norm.brandId
+      }
+    }).then(function (resp) {
+      if (!resp || !resp.ok) return '';
+      return resp.text();
+    });
+  }
+
+  function bootShopifyEmbed(config) {
+    var norm = normalizeConfig(config);
+    var endpoint = norm.displayOrigin;
+    if (!endpoint) return;
+    var sdkBase = norm.antiAdblockProxy && norm.proxyBase ? norm.proxyBase : endpoint;
+
+    if (norm.cmpEnabled && norm.cmpMode !== 'off') {
+      loadScript(sdkBase + '/sdk/adsos-cmp.js', function () {
+        if (root.AdsosCMP) {
+          root.AdsosCMP.init({ locale: norm.locale, autoOpen: norm.cmpMode === 'modal' });
+        }
+      });
+    }
+
+    loadScript(sdkBase + '/sdk/adsos-rt.js', function () {
       if (!root.AdsOSRT) return;
       var px = root.AdsOSRT.init({
-        endpoint: endpoint,
-        brandId: brandId,
+        endpoint: sdkBase,
+        brandId: norm.brandId,
         autoPageView: true,
       });
-      if (ctx.sku && (ctx.pageType === 'product' || ctx.productId)) {
-        void px.trackProductView(ctx.sku, { currency: ctx.currency });
+      if (norm.ctx.sku && (norm.ctx.pageType === 'product' || norm.ctx.productId)) {
+        void px.trackProductView(norm.ctx.sku, { currency: norm.ctx.currency });
       }
       if (typeof document !== 'undefined') {
         document.addEventListener('submit', function (ev) {
@@ -54,20 +111,24 @@
           if (!form || !form.getAttribute) return;
           var action = String(form.getAttribute('action') || '');
           if (action.indexOf('/cart/add') !== -1) {
-            void px.trackAddToCart(ctx.sku || ctx.productId || 'cart_item', { currency: ctx.currency, beacon: true });
+            void px.trackAddToCart(norm.ctx.sku || norm.ctx.productId || 'cart_item', { currency: norm.ctx.currency, beacon: true });
           }
         });
       }
     });
 
-    if (cfg.zoneId) {
-      loadScript(endpoint + '/sdk/adsos.js', function () {
+    if (norm.zoneId) {
+      loadScript(sdkBase + '/sdk/adsos.js', function () {
         if (root.AdsOS && typeof root.AdsOS.init === 'function') {
           void root.AdsOS.init({
-            endpoint: endpoint,
-            zoneId: String(cfg.zoneId),
-            siteId: String(cfg.siteId || ctx.shopDomain),
-            slot: cfg.slot || '[data-zone="' + cfg.zoneId + '"]',
+            endpoint: sdkBase,
+            brandId: norm.brandId,
+            publisherApiOrigin: norm.publisherApiOrigin,
+            zoneId: norm.zoneId,
+            siteId: norm.siteId,
+            locale: norm.locale,
+            slot: norm.slot || '[data-zone="' + norm.zoneId + '"],[data-adsos-zone="' + norm.zoneId + '"]',
+            consent: root.AdsosCMP ? root.AdsosCMP.getConsent() : undefined
           });
         }
       });
@@ -76,6 +137,8 @@
 
   root.AdsOS4Shopify = {
     boot: bootShopifyEmbed,
+    normalizeConfig: normalizeConfig,
+    syncAdsTxt: syncAdsTxt,
     extractShopifyContext: extractShopifyContext,
   };
 

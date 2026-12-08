@@ -1,24 +1,15 @@
 {
-  "schema_version": "adsos4.sdks-manifest.v1",
-  "target_api_version": "4.0.0",
+  "schema_version": "adsos4-host-sdks-v2",
+  "target_api_version": "4.10.0",
   "legacy_v3_runtime_dependency": false,
-  "required_endpoints": [
-    "/v1/ad/request",
-    "/v1/events/batch",
-    "/v1/vast",
-    "/v1/vast/event",
-    "/v1/reservations/release"
-  ],
-  "contract_vectors": {
-    "signed_tracker_query_params": ["rid", "exp", "sig"],
-    "consent_fields": ["region", "tcf", "gpp", "ccpa", "purposeConsents", "withdrawn", "denied"],
-    "vast_placements": ["in_stream", "out_stream", "in_banner", "rewarded"],
-    "blocked_redirect_schemes": ["javascript:", "data:", "vbscript:", "//"]
-  },
+  "required_endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
   "sdks": [
     {
       "id": "android",
       "language": "kotlin",
+      "license": "MIT",
+      "min_version": "4.10.0",
+      "checklist": "checklists/android-checklist.md",
       "entry_files": [
         "android/settings.gradle.kts",
         "android/build.gradle.kts",
@@ -27,11 +18,14 @@
       ],
       "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
       "local_build_status": "SKIP",
-      "local_build_reason": "Android SDK / Gradle toolchain not installed on this Linux build host; validated via Go contract & wire compliance suite"
+      "local_build_reason": "Android SDK / Gradle toolchain not installed on this Linux build host; validated via Go contract & smoke harness"
     },
     {
       "id": "ios",
       "language": "swift",
+      "license": "MIT",
+      "min_version": "4.10.0",
+      "checklist": "checklists/ios-checklist.md",
       "entry_files": [
         "ios/Package.swift",
         "ios/Sources/AdsosSDK/AdsosClient.swift",
@@ -39,47 +33,14 @@
       ],
       "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
       "local_build_status": "SKIP",
-      "local_build_reason": "Xcode / Swift toolchain unavailable on Linux build host; validated via Go contract & wire compliance suite"
-    },
-    {
-      "id": "flutter",
-      "language": "dart",
-      "entry_files": [
-        "flutter/pubspec.yaml",
-        "flutter/lib/adsos.dart",
-        "flutter/lib/adsos_banner.dart"
-      ],
-      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
-      "local_build_status": "SKIP",
-      "local_build_reason": "Flutter / Dart SDK not installed on this Linux build host; validated via Go contract & wire compliance suite"
-    },
-    {
-      "id": "react-native",
-      "language": "typescript",
-      "entry_files": [
-        "react-native/package.json",
-        "react-native/src/index.ts",
-        "react-native/src/banner.tsx"
-      ],
-      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
-      "local_build_status": "VERIFIED_CONTRACT",
-      "local_build_reason": "Node 22 available locally; validated against live ad-display Go test server via contract tests"
-    },
-    {
-      "id": "uni-app",
-      "language": "javascript",
-      "entry_files": [
-        "uni-app/manifest.json",
-        "uni-app/src/adsos.js",
-        "uni-app/src/adsos-banner.vue"
-      ],
-      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
-      "local_build_status": "VERIFIED_RUNTIME_NODE",
-      "local_build_reason": "Executed directly under Node 22 against live ad-display Go HTTP server in automated tests"
+      "local_build_reason": "Xcode / Swift toolchain unavailable on Linux build host; validated via Go contract & smoke harness"
     },
     {
       "id": "unity",
       "language": "csharp",
+      "license": "MIT",
+      "min_version": "4.10.0",
+      "checklist": "checklists/unity-checklist.md",
       "entry_files": [
         "unity/package.json",
         "unity/Runtime/AdsosSDK.asmdef",
@@ -87,16 +48,122 @@
         "unity/Runtime/AdsosClient.cs",
         "unity/Runtime/AdsosBannerView.cs"
       ],
-      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/vast/event", "/v1/reservations/release"],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+      "local_build_status": "PASS",
+      "local_build_reason": "Unity pure C# core verified via AdsosCoreTests & contract checks"
+    },
+    {
+      "id": "cocos-creator",
+      "language": "typescript",
+      "license": "MIT",
+      "min_version": "4.10.0",
+      "checklist": "checklists/cocos-creator-checklist.md",
+      "entry_files": [
+        "cocos-creator/package.json",
+        "cocos-creator/tsconfig.json",
+        "cocos-creator/src/AdsosClient.ts",
+        "cocos-creator/src/AdsosBannerView.ts",
+        "cocos-creator/src/AdsosRewardedAd.ts"
+      ],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+      "local_build_status": "PASS",
+      "local_build_reason": "Validated via Node 22 TypeScript test runner & Wave 10 smoke harness"
+    },
+    {
+      "id": "flutter",
+      "language": "dart",
+      "license": "MIT",
+      "min_version": "4.10.0",
+      "checklist": "checklists/flutter-checklist.md",
+      "entry_files": [
+        "flutter/pubspec.yaml",
+        "flutter/lib/adsos.dart",
+        "flutter/lib/adsos_banner.dart"
+      ],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
       "local_build_status": "SKIP",
-      "local_build_reason": ".NET SDK / Unity Editor not installed on this Linux build host; validated via Go contract & wire compliance suite"
+      "local_build_reason": "Flutter / Dart SDK toolchain not installed on this Linux build host; validated via Go contract & smoke harness"
+    },
+    {
+      "id": "react-native",
+      "language": "typescript",
+      "license": "MIT",
+      "min_version": "4.10.0",
+      "checklist": "checklists/react-native-checklist.md",
+      "entry_files": [
+        "react-native/package.json",
+        "react-native/tsconfig.json",
+        "react-native/src/index.ts",
+        "react-native/src/banner.tsx"
+      ],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+      "local_build_status": "PASS",
+      "local_build_reason": "Validated via Node 22 TypeScript test runner & Wave 10 smoke harness"
+    },
+    {
+      "id": "uni-app",
+      "language": "javascript",
+      "license": "MIT",
+      "min_version": "4.10.0",
+      "checklist": "checklists/uni-app-checklist.md",
+      "entry_files": [
+        "uni-app/package.json",
+        "uni-app/manifest.json",
+        "uni-app/src/adsos.js",
+        "uni-app/src/adsos-banner.vue"
+      ],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+      "local_build_status": "PASS",
+      "local_build_reason": "Validated via Node test runner & Wave 10 smoke harness"
+    },
+    {
+      "id": "miniprogram-wechat",
+      "language": "javascript",
+      "license": "MIT",
+      "min_version": "4.10.0",
+      "checklist": "checklists/miniprogram-wechat-checklist.md",
+      "entry_files": [
+        "miniprogram/wechat/package.json",
+        "miniprogram/wechat/index.js",
+        "miniprogram/wechat/components/adsos-ad/adsos-ad.js",
+        "miniprogram/wechat/components/adsos-ad/adsos-ad.wxml"
+      ],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+      "local_build_status": "PASS",
+      "local_build_reason": "Validated via Node test runner & Wave 10 smoke harness"
+    },
+    {
+      "id": "miniprogram-alipay",
+      "language": "javascript",
+      "license": "MIT",
+      "min_version": "4.10.0",
+      "checklist": "checklists/miniprogram-alipay-checklist.md",
+      "entry_files": [
+        "miniprogram/alipay/package.json",
+        "miniprogram/alipay/index.js",
+        "miniprogram/alipay/components/adsos-ad/adsos-ad.js",
+        "miniprogram/alipay/components/adsos-ad/adsos-ad.axml"
+      ],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+      "local_build_status": "PASS",
+      "local_build_reason": "Validated via Node test runner & Wave 10 smoke harness"
+    },
+    {
+      "id": "miniprogram-douyin",
+      "language": "javascript",
+      "license": "MIT",
+      "min_version": "4.10.0",
+      "checklist": "checklists/miniprogram-douyin-checklist.md",
+      "entry_files": [
+        "miniprogram/douyin/package.json",
+        "miniprogram/douyin/index.js",
+        "miniprogram/douyin/components/adsos-ad/adsos-ad.js",
+        "miniprogram/douyin/components/adsos-ad/adsos-ad.ttml"
+      ],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+      "local_build_status": "PASS",
+      "local_build_reason": "Validated via Node test runner & Wave 10 smoke harness"
     }
-  ],
-  "wave8_endpoints": [
-    "/v1/attestation/challenge",
-    "/v1/attestation/verify",
-    "/v1/offerwall/callback",
-    "/v1/publishers/freeze-state"
   ],
   "wave8_adapters": [
     {

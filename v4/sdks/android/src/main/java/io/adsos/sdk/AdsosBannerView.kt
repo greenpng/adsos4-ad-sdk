@@ -1,16 +1,21 @@
 package io.adsos.sdk
 
 import android.content.Context
+import android.graphics.Color
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.util.AttributeSet
+import android.view.Gravity
 import android.view.View
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -34,7 +39,11 @@ class AdsosBannerView @JvmOverloads constructor(
     private var lastTickAtMs = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
     private var webView: WebView? = null
+    private var locale: String = "en"
     private val ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    var onWhyThisAd: ((String) -> Unit)? = null
+    var onClose: (() -> Unit)? = null
 
     private val viewabilityPoller = object : Runnable {
         override fun run() {
@@ -72,8 +81,9 @@ class AdsosBannerView @JvmOverloads constructor(
         }
     }
 
-    fun configure(endpoint: String) {
-        client = AdsosClient(endpoint)
+    fun configure(endpoint: String, brandId: String = "br_default", locale: String = "en") {
+        client = AdsosClient(endpoint, brandId = brandId)
+        this.locale = locale
     }
 
     fun load(input: AdsosClient.AdInput, onNoFill: (() -> Unit)? = null, onError: ((Throwable) -> Unit)? = null) {
@@ -129,11 +139,78 @@ class AdsosBannerView @JvmOverloads constructor(
         }
         webView = wv
         addView(wv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        renderComplianceOverlay(decision)
         val safeDoc = "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'\">" +
             "<style>html,body{margin:0;padding:0;overflow:hidden}</style></head><body>" +
             (decision.html ?: "") + "</body></html>"
         wv.loadDataWithBaseURL(null, safeDoc, "text/html", "utf-8", null)
+    }
+
+    private fun renderComplianceOverlay(decision: AdsosClient.Decision) {
+        val comp = decision.compliance ?: return
+        val c = client ?: return
+        val strings = c.resolveComplianceUiStrings(decision, locale)
+        val bar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.argb(200, 15, 23, 42))
+            setPadding(8, 4, 8, 4)
+        }
+        if (comp.adLabelRequired || comp.adLabelText.isNotEmpty()) {
+            bar.addView(TextView(context).apply {
+                text = strings["adLabel"] ?: comp.adLabelText
+                setTextColor(Color.WHITE)
+                textSize = 10f
+                setPadding(0, 0, 12, 0)
+            })
+        }
+        if (comp.aiGenerated) {
+            bar.addView(TextView(context).apply {
+                text = strings["aiLabel"] ?: comp.aiDisclosureText
+                setTextColor(Color.LTGRAY)
+                textSize = 10f
+                setPadding(0, 0, 12, 0)
+            })
+        }
+        if (comp.whyThisAdRequired && comp.whyThisAdUrl.isNotEmpty()) {
+            bar.addView(TextView(context).apply {
+                text = strings["whyThisAd"] ?: "Why this ad"
+                setTextColor(Color.CYAN)
+                textSize = 10f
+                setPadding(0, 0, 12, 0)
+                setOnClickListener {
+                    if (comp.whyThisAdUrl.startsWith("https://") || comp.whyThisAdUrl.startsWith("http://")) {
+                        onWhyThisAd?.invoke(comp.whyThisAdUrl)
+                    }
+                }
+            })
+        }
+        if (comp.doNotSellLink) {
+            bar.addView(TextView(context).apply {
+                text = strings["doNotSell"] ?: "Do Not Sell My Info"
+                setTextColor(Color.LTGRAY)
+                textSize = 10f
+                setPadding(0, 0, 12, 0)
+            })
+        }
+        if (comp.oneClickCloseRequired) {
+            bar.addView(Button(context).apply {
+                text = "×"
+                textSize = 11f
+                contentDescription = "Close ad"
+                setOnClickListener {
+                    visibility = View.GONE
+                    if (!rendered && !renderFailed) {
+                        ioExecutor.execute { runCatching { c.releaseOnNoRender(decision, "user_closed") } }
+                    }
+                    onClose?.invoke()
+                }
+            })
+        }
+        if (bar.childCount > 0) {
+            addView(bar, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
+        }
     }
 
     private fun failRender(decision: AdsosClient.Decision, reason: String) {

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<extension type="plugin" group="system" method="upgrade">
+  <name>plg_system_adsos4</name>
+  <author>AdsOS Operations</author>
+  <license>MIT</license>
+  <version>4.10.0</version>
+  <description>AdsOS 4.0 Publisher Integration for Joomla 5 (MIT, 10-language CMP, strict-TLS proxy, /ads.txt sync).</description>
+  <namespace path="src">AdsOS4\Plugin\System\Adsos4</namespace>
+  <files>
+    <folder plugin="adsos4">src</folder>
+    <folder>i18n</folder>
+  </files>
+  <config>
+    <fields name="params">
+      <fieldset name="basic">
+        <field name="display_origin" type="url" label="Display Origin" default="" />
+        <field name="publisher_api_origin" type="url" label="Publisher API Origin" default="" />
+        <field name="brand_id" type="text" label="Brand ID" default="br_default" />
+        <field name="site_id" type="text" label="Site ID" default="" />
+        <field name="default_zone_id" type="text" label="Default Zone ID" default="" />
+        <field name="zone_id" type="text" label="Zone ID" default="" />
+        <field name="cmp_enabled" type="radio" label="CMP Enabled" default="1">
+          <option value="1">Yes</option>
+          <option value="0">No</option>
+        </field>
+        <field name="cmp_mode" type="list" label="CMP Mode" default="auto">
+          <option value="auto">Auto</option>
+          <option value="modal">Modal</option>
+          <option value="off">Off</option>
+        </field>
+        <field name="anti_adblock_proxy" type="radio" label="Anti-Adblock First-Party Proxy" default="1">
+          <option value="1">Yes</option>
+          <option value="0">No</option>
+        </field>
+        <field name="locale" type="text" label="Locale" default="auto" />
+      </fieldset>
+    </fields>
+  </config>
+</extension>

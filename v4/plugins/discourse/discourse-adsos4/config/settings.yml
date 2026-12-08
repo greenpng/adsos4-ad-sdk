@@ -1,0 +1,34 @@
+adsos4:
+  adsos4_enabled:
+    default: true
+    client: true
+  adsos4_display_origin:
+    default: ""
+    client: true
+  adsos4_publisher_api_origin:
+    default: ""
+    client: true
+  adsos4_brand_id:
+    default: "br_default"
+    client: true
+  adsos4_site_id:
+    default: ""
+    client: true
+  adsos4_default_zone_id:
+    default: ""
+    client: true
+  adsos4_zone_id:
+    default: ""
+    client: true
+  adsos4_cmp_enabled:
+    default: true
+    client: true
+  adsos4_cmp_mode:
+    default: "auto"
+    client: true
+  adsos4_anti_adblock_proxy:
+    default: true
+    client: true
+  adsos4_locale:
+    default: "auto"
+    client: true

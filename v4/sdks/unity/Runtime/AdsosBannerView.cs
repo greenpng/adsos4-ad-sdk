@@ -16,6 +16,13 @@ namespace Adsos.Sdk
     {
         public AdsosClient client;
         public RawImage targetImage;
+        public Text adLabelText;
+        public Text aiDisclosureText;
+        public Text whyThisAdText;
+        public Text doNotSellText;
+        public Button whyThisAdButton;
+        public Button closeButton;
+        public string locale = "en";
 
         private AdsosDecision _activeDecision;
         private Texture2D _loadedTexture;
@@ -24,6 +31,18 @@ namespace Adsos.Sdk
         private bool _focused = true;
         private Coroutine _loadRoutine;
         private Coroutine _viewRoutine;
+
+        private void Awake()
+        {
+            if (closeButton != null)
+            {
+                closeButton.onClick.AddListener(OnCloseClicked);
+            }
+            if (whyThisAdButton != null)
+            {
+                whyThisAdButton.onClick.AddListener(OnWhyThisAdClicked);
+            }
+        }
 
         private void OnApplicationPause(bool pauseStatus)
         {
@@ -59,6 +78,7 @@ namespace Adsos.Sdk
                 yield break;
             }
             _activeDecision = filled;
+            ApplyComplianceUI(filled);
 
             if (!string.IsNullOrEmpty(filled.imageUrl))
             {
@@ -89,6 +109,66 @@ namespace Adsos.Sdk
             _rendered = true;
             yield return client.TrackImpression(filled, true);
             _viewRoutine = StartCoroutine(ObserveViewabilityCoroutine(filled));
+        }
+
+        private void ApplyComplianceUI(AdsosDecision decision)
+        {
+            var comp = decision?.compliance;
+            if (adLabelText != null)
+            {
+                var showLabel = comp == null || comp.ad_label_required || !string.IsNullOrEmpty(comp.ad_label_text);
+                adLabelText.gameObject.SetActive(showLabel);
+                adLabelText.text = !string.IsNullOrEmpty(comp?.ad_label_text)
+                    ? comp.ad_label_text
+                    : AdsosCore.LocalizedComplianceLabel(locale, "ad");
+            }
+            if (aiDisclosureText != null)
+            {
+                var showAi = comp != null && comp.ai_generated;
+                aiDisclosureText.gameObject.SetActive(showAi);
+                aiDisclosureText.text = showAi ? (comp.ai_disclosure_text ?? "AI-generated") : "";
+            }
+            if (whyThisAdButton != null)
+            {
+                var showWhy = comp != null && comp.why_this_ad_required && !string.IsNullOrEmpty(comp.why_this_ad_url);
+                whyThisAdButton.gameObject.SetActive(showWhy);
+            }
+            if (whyThisAdText != null)
+            {
+                var showWhy = comp != null && comp.why_this_ad_required && !string.IsNullOrEmpty(comp.why_this_ad_url);
+                whyThisAdText.gameObject.SetActive(showWhy);
+                whyThisAdText.text = showWhy ? AdsosCore.LocalizedComplianceLabel(locale, "why") : "";
+            }
+            if (doNotSellText != null)
+            {
+                doNotSellText.gameObject.SetActive(comp != null && comp.do_not_sell_link);
+            }
+            if (closeButton != null)
+            {
+                closeButton.gameObject.SetActive(comp != null && comp.one_click_close_required);
+            }
+        }
+
+        public void OnWhyThisAdClicked()
+        {
+            var url = _activeDecision?.compliance?.why_this_ad_url;
+            if (!string.IsNullOrEmpty(url) &&
+                (url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                 url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)))
+            {
+                Application.OpenURL(url);
+            }
+        }
+
+        public void OnCloseClicked()
+        {
+            StopActiveRoutines();
+            if (_activeDecision != null && !_rendered && client != null)
+            {
+                client.StartCoroutine(client.ReleaseOnNoRender(_activeDecision, "user_closed"));
+            }
+            _activeDecision = null;
+            gameObject.SetActive(false);
         }
 
         private IEnumerator ObserveViewabilityCoroutine(AdsosDecision decision)

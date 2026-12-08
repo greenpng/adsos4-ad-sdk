@@ -41,6 +41,11 @@ namespace Adsos.Sdk.Core
                 }
                 sb.Append("]");
             }
+            if (!string.IsNullOrEmpty(c?.consentModeV2Json)) sb.Append(",\"consentModeV2\":").Append(c.consentModeV2Json);
+            if (c?.piplConsent != null) sb.Append(",\"piplConsent\":").Append(c.piplConsent.Value ? "true" : "false");
+            if (c?.piplCrossBorderConsent != null) sb.Append(",\"piplCrossBorderConsent\":").Append(c.piplCrossBorderConsent.Value ? "true" : "false");
+            if (c != null && c.coppaChildDirected) sb.Append(",\"coppaChildDirected\":true");
+            if (c != null && c.visitorAge > 0) sb.Append(",\"visitorAge\":").Append(c.visitorAge.ToString(CultureInfo.InvariantCulture));
             sb.Append(",\"withdrawn\":").Append((c != null && c.withdrawn) ? "true" : "false");
             sb.Append(",\"denied\":").Append((c != null && c.denied) ? "true" : "false");
             sb.Append("}");
@@ -50,10 +55,12 @@ namespace Adsos.Sdk.Core
         public static string BuildRequestBody(
             string requestId, string siteId, string zoneId, string publisherId,
             string deviceType, string language, int? screenWidth, int? screenHeight,
-            string geoCountry, ConsentData consent, string[] keywords, string userKey)
+            string geoCountry, ConsentData consent, string[] keywords, string userKey,
+            string brandId = "br_default", string attestationKind = null, string attestationToken = null)
         {
             var sb = new StringBuilder("{");
             sb.Append("\"requestId\":\"").Append(JsonEscape(requestId)).Append("\",");
+            sb.Append("\"brand_id\":\"").Append(JsonEscape(string.IsNullOrEmpty(brandId) ? "br_default" : brandId)).Append("\",");
             sb.Append("\"siteId\":\"").Append(JsonEscape(siteId)).Append("\",");
             sb.Append("\"zoneId\":\"").Append(JsonEscape(zoneId)).Append("\",");
             if (!string.IsNullOrEmpty(publisherId))
@@ -67,6 +74,8 @@ namespace Adsos.Sdk.Core
                 sb.Append(",\"width\":").Append(screenWidth.Value.ToString(CultureInfo.InvariantCulture));
             if (screenHeight.HasValue)
                 sb.Append(",\"height\":").Append(screenHeight.Value.ToString(CultureInfo.InvariantCulture));
+            if (!string.IsNullOrEmpty(attestationKind) && !string.IsNullOrEmpty(attestationToken))
+                sb.Append(",\"attestation\":{\"kind\":\"").Append(JsonEscape(attestationKind)).Append("\",\"token\":\"").Append(JsonEscape(attestationToken)).Append("\"}");
             sb.Append("},");
             sb.Append("\"geo\":{\"country\":\"").Append(JsonEscape(geoCountry ?? "")).Append("\"},");
             sb.Append("\"consent\":").Append(BuildConsentJson(consent));
@@ -82,6 +91,51 @@ namespace Adsos.Sdk.Core
             }
             sb.Append("}");
             return sb.ToString();
+        }
+
+        public static string MapPlatformToAttestationKind(string platform)
+        {
+            if (string.IsNullOrWhiteSpace(platform)) return "";
+            switch (platform.Trim().ToLowerInvariant())
+            {
+                case "android":
+                case "play_integrity":
+                case "google_play_integrity":
+                    return "play_integrity";
+                case "ios":
+                case "app_attest":
+                case "apple_app_attest":
+                    return "app_attest";
+                case "wechat":
+                case "wechat_session":
+                case "wechat_code2session":
+                    return "wechat_session";
+                case "alipay":
+                case "alipay_auth":
+                case "alipay_auth_token":
+                    return "alipay_auth";
+                case "douyin":
+                case "douyin_session":
+                case "douyin_tt_session":
+                    return "douyin_session";
+                default:
+                    return platform.Trim().ToLowerInvariant();
+            }
+        }
+
+        public static string LocalizedComplianceLabel(string locale, string key)
+        {
+            var norm = string.IsNullOrWhiteSpace(locale) ? "en" : locale.Trim().ToLowerInvariant();
+            if (norm.StartsWith("zh-tw") || norm.StartsWith("zh-hk")) return key == "why" ? "為什麼看到此廣告" : "廣告";
+            if (norm.StartsWith("zh")) return key == "why" ? "为什么看到此广告" : "广告";
+            if (norm.StartsWith("ja")) return key == "why" ? "この広告について" : "広告";
+            if (norm.StartsWith("ko")) return key == "why" ? "이 광고 정보" : "광고";
+            if (norm.StartsWith("es")) return key == "why" ? "Por qué este anuncio" : "Publicidad";
+            if (norm.StartsWith("pt")) return key == "why" ? "Por que este anúncio" : "Publicidade";
+            if (norm.StartsWith("ru")) return key == "why" ? "Почему эта реклама" : "Реклама";
+            if (norm.StartsWith("de")) return key == "why" ? "Warum diese Anzeige" : "Anzeige";
+            if (norm.StartsWith("fr")) return key == "why" ? "Pourquoi cette publicité" : "Publicité";
+            return key == "why" ? "Why this ad" : "Sponsored";
         }
 
         public static string NewRequestId(string prefix = "unity")
@@ -255,9 +309,34 @@ namespace Adsos.Sdk.Core
         public string gppSid;
         public string ccpa;
         public bool gpc;
+        public string consentModeV2Json;
+        public bool? piplConsent;
+        public bool? piplCrossBorderConsent;
+        public bool coppaChildDirected;
+        public int visitorAge;
         public string[] purposeConsents;
         public bool withdrawn;
         public bool denied;
+    }
+
+    [Serializable]
+    public sealed class ComplianceDecision
+    {
+        public string[] matched_packs;
+        public string[] matched_pack_versions;
+        public string[] party_countries;
+        public string privacy_mode;
+        public bool ad_label_required;
+        public string ad_label_text;
+        public bool one_click_close_required;
+        public bool why_this_ad_required;
+        public string why_this_ad_url;
+        public bool ai_generated;
+        public string ai_disclosure_text;
+        public string algorithm_filing_id;
+        public bool do_not_sell_link;
+        public string data_residency_region;
+        public bool cross_border_consent_required;
     }
 
     public sealed class TrackerProof

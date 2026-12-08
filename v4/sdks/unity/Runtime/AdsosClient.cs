@@ -32,6 +32,7 @@ namespace Adsos.Sdk
         public string landingUrl;
         public string deepLinkUrl;
         public AdsosTrackers trackers;
+        public ComplianceDecision compliance;
     }
 
     [Serializable]
@@ -48,6 +49,7 @@ namespace Adsos.Sdk
     public sealed class AdsosClient : MonoBehaviour
     {
         public string endpoint = "";
+        public string brandId = "br_default";
         public int timeoutSeconds = 8;
 
         private bool _isForeground = true;
@@ -67,14 +69,18 @@ namespace Adsos.Sdk
             Action<string> onError,
             string geoCountry = "",
             string[] keywords = null,
-            string userKey = "")
+            string userKey = "",
+            string attestationToken = null,
+            string attestationPlatform = "")
         {
             var baseUrl = (endpoint ?? "").TrimEnd('/');
             var requestId = AdsosCore.NewRequestId("unity");
+            var attestationKind = AdsosCore.MapPlatformToAttestationKind(attestationPlatform);
             var body = AdsosCore.BuildRequestBody(
                 requestId, siteId, zoneId, publisherId,
                 "mobile", Application.systemLanguage.ToString(),
-                Screen.width, Screen.height, geoCountry, consent, keywords, userKey);
+                Screen.width, Screen.height, geoCountry, consent, keywords, userKey,
+                brandId, attestationKind, attestationToken);
 
             using (var req = new UnityWebRequest(baseUrl + AdsosCore.PathAdRequest, UnityWebRequest.kHttpVerbPOST))
             {
@@ -82,6 +88,7 @@ namespace Adsos.Sdk
                 req.downloadHandler = new DownloadHandlerBuffer();
                 req.SetRequestHeader("Content-Type", "application/json");
                 req.SetRequestHeader("Cache-Control", "no-store");
+                req.SetRequestHeader("X-AdsOS-Brand-ID", string.IsNullOrEmpty(brandId) ? "br_default" : brandId);
                 req.timeout = timeoutSeconds > 0 ? timeoutSeconds : 8;
 
                 yield return req.SendWebRequest();

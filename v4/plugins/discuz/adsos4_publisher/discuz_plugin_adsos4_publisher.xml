@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<root>
+  <item id="Title"><![CDATA[Discuz! Plugin]]></item>
+  <item id="Version"><![CDATA[X3.5]]></item>
+  <item id="Data">
+    <item id="plugin">
+      <item id="available"><![CDATA[1]]></item>
+      <item id="adminid"><![CDATA[1]]></item>
+      <item id="name"><![CDATA[AdsOS 4 Publisher]]></item>
+      <item id="identifier"><![CDATA[adsos4_publisher]]></item>
+      <item id="description"><![CDATA[AdsOS 4.0 Discuz! Publisher Integration (MIT, 10-language CMP, strict-TLS first-party proxy, /ads.txt sync)]]></item>
+      <item id="version"><![CDATA[4.10.0]]></item>
+      <item id="copyright"><![CDATA[AdsOS Operations (MIT License)]]></item>
+    </item>
+  </item>
+</root>

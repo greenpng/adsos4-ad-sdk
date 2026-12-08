@@ -9,18 +9,67 @@ export interface ConsentSignal {
   gppSid?: string | number[];
   ccpa?: string;
   gpc?: boolean;
+  consentModeV2?: {
+    ad_storage?: string;
+    ad_user_data?: string;
+    ad_personalization?: string;
+    analytics_storage?: string;
+  };
+  piplConsent?: boolean;
+  piplCrossBorderConsent?: boolean;
+  coppaChildDirected?: boolean;
+  visitorAge?: number;
   purposeConsents?: string[];
   withdrawn?: boolean;
   denied?: boolean;
 }
 
+export interface DeviceAttestation {
+  kind: 'play_integrity' | 'app_attest' | 'wechat_session' | 'alipay_auth' | 'douyin_session';
+  token: string;
+  timestamp?: number;
+  app_id?: string;
+}
+
+export interface ComplianceDecision {
+  matched_packs: string[];
+  matched_pack_versions: string[];
+  party_countries: string[];
+  privacy_mode: string;
+  ad_label_required: boolean;
+  ad_label_text?: string;
+  one_click_close_required: boolean;
+  why_this_ad_required: boolean;
+  why_this_ad_url?: string;
+  ai_generated: boolean;
+  ai_disclosure_text?: string;
+  algorithm_filing_id?: string;
+  do_not_sell_link: boolean;
+  data_residency_region?: string;
+  cross_border_consent_required: boolean;
+}
+
+export const COMPLIANCE_I18N_LABELS: Record<string, { adLabel: string; whyThisAd: string; doNotSell: string; aiLabel: string }> = {
+  'zh-CN': { adLabel: '广告', whyThisAd: '为什么看到此广告', doNotSell: '请勿出售个人信息', aiLabel: '由AI生成' },
+  'zh-TW': { adLabel: '廣告', whyThisAd: '為什麼看到此廣告', doNotSell: '請勿出售個人資訊', aiLabel: '由AI生成' },
+  'en': { adLabel: 'Sponsored', whyThisAd: 'Why this ad', doNotSell: 'Do Not Sell My Info', aiLabel: 'AI-generated' },
+  'ja': { adLabel: '広告', whyThisAd: 'この広告について', doNotSell: '個人情報の販売を拒否', aiLabel: 'AI生成' },
+  'ko': { adLabel: '광고', whyThisAd: '이 광고 정보', doNotSell: '개인정보 판매 거부', aiLabel: 'AI 생성' },
+  'es': { adLabel: 'Publicidad', whyThisAd: 'Por qué este anuncio', doNotSell: 'No vender mi información', aiLabel: 'Generado por IA' },
+  'pt': { adLabel: 'Publicidade', whyThisAd: 'Por que este anúncio', doNotSell: 'Não vender minhas informações', aiLabel: 'Gerado por IA' },
+  'ru': { adLabel: 'Реклама', whyThisAd: 'Почему эта реклама', doNotSell: 'Не продавать данные', aiLabel: 'Создано ИИ' },
+  'de': { adLabel: 'Anzeige', whyThisAd: 'Warum diese Anzeige', doNotSell: 'Daten nicht verkaufen', aiLabel: 'KI-generiert' },
+  'fr': { adLabel: 'Publicité', whyThisAd: 'Pourquoi cette publicité', doNotSell: 'Ne pas vendre mes infos', aiLabel: 'Généré par IA' },
+};
+
 export interface AdRequestInput {
+  brandId?: string;
   siteId: string;
   zoneId: string;
   publisherId?: string;
   userKey?: string;
   sessionId?: string;
-  device: { type: 'mobile' | 'tablet'; os?: string; language?: string; width?: number; height?: number };
+  device: { type: 'mobile' | 'tablet'; os?: string; language?: string; width?: number; height?: number; attestation?: DeviceAttestation };
   geo?: { country?: string };
   consent: ConsentSignal;
   keywords?: string[];
@@ -42,6 +91,7 @@ export interface Decision {
   trackers: { impression: string; viewability: string; click: string };
   landingUrl?: string;
   deepLinkUrl?: string;
+  compliance?: ComplianceDecision;
 }
 
 export function computeRectVisibilityBps(
@@ -64,6 +114,7 @@ export function computeRectVisibilityBps(
 
 export interface AdsosRnConfig {
   endpoint: string;
+  brandId?: string;
   fetchImpl: typeof fetch;
   requestIdPrefix?: string;
   now?: () => number;
@@ -84,9 +135,13 @@ export async function requestAd(cfg: AdsosRnConfig, input: AdRequestInput): Prom
   const requestId = `${cfg.requestIdPrefix ?? 'rn'}_${now.toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
   const resp = await cfg.fetchImpl(`${base}/v1/ad/request`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'X-AdsOS-Brand-ID': input.brandId ?? cfg.brandId ?? 'br_default',
+    },
     body: JSON.stringify({
       requestId,
+      brand_id: input.brandId ?? cfg.brandId ?? 'br_default',
       siteId: input.siteId,
       zoneId: input.zoneId,
       publisherId: input.publisherId,

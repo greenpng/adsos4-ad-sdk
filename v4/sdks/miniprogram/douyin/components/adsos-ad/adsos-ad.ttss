@@ -1,0 +1,4 @@
+.adsos-mp-ad { position: relative; border: 1px solid #e2e8f0; border-radius: 6px; overflow: hidden; }
+.adsos-mp-bar { display: flex; justify-content: space-between; align-items: center; padding: 2px 6px; font-size: 11px; background: #f8fafc; color: #334155; }
+.adsos-mp-close { border: 0; background: transparent; font-size: 14px; line-height: 1; padding: 2px 4px; }
+.adsos-mp-img { width: 100%; display: block; }

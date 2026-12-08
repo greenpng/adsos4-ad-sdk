@@ -1,6 +1,7 @@
 {
   "name": "@adsos/react-native-sdk",
   "version": "4.0.0",
+  "license": "MIT",
   "description": "AdsOS 4.0 React Native host SDK",
   "main": "src/index.ts",
   "private": true,

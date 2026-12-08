@@ -1,10 +1,34 @@
 <template>
   <view
-    v-if="decision"
+    v-if="decision && !closed"
     class="adsos-banner"
     :style="{ width: width + 'px', height: height + 'px' }"
     @tap="handleClick"
   >
+    <view v-if="decision.compliance" class="adsos-compliance-bar">
+      <text
+        v-if="decision.compliance.ad_label_required || decision.compliance.ad_label_text"
+        class="adsos-ad-label"
+      >{{ decision.compliance.ad_label_text || localizedLabels.adLabel }}</text>
+      <text
+        v-if="decision.compliance.ai_generated"
+        class="adsos-ai-label"
+      >{{ decision.compliance.ai_disclosure_text || localizedLabels.aiLabel }}</text>
+      <text
+        v-if="decision.compliance.why_this_ad_required && decision.compliance.why_this_ad_url"
+        class="adsos-why-link"
+        @tap.stop="handleWhyThisAd"
+      >{{ localizedLabels.whyThisAd }}</text>
+      <text
+        v-if="decision.compliance.do_not_sell_link"
+        class="adsos-dns-link"
+      >{{ localizedLabels.doNotSell }}</text>
+      <text
+        v-if="decision.compliance.one_click_close_required"
+        class="adsos-close-btn"
+        @tap.stop="handleClose"
+      >×</text>
+    </view>
     <image
       v-if="decision.imageUrl"
       :src="decision.imageUrl"
@@ -21,7 +45,7 @@
 </template>
 
 <script>
-// AdsOS 4.0 uni-app banner component targeting /v1/ad/request, /v1/events/batch, /v1/reservations/release.
+// AdsOS 4.0 uni-app banner component targeting /v1/ad/request, /v1/events/batch, /v1/vast, /v1/reservations/release.
 // Gates impression emission strictly on @load (releasing holds on @error), uses uni.createIntersectionObserver
 // for real viewport visibility ratios, and tracks uni.onAppShow/onAppHide foreground state.
 const adsos = require('./adsos.js');
@@ -30,9 +54,12 @@ export default {
   name: 'AdsosBanner',
   props: {
     endpoint: { type: String, required: true },
+    brandId: { type: String, default: 'br_default' },
     siteId: { type: String, required: true },
     zoneId: { type: String, required: true },
     publisherId: { type: String, default: '' },
+    locale: { type: String, default: 'en' },
+    attestation: { type: Object, default: null },
     consent: { type: Object, default: () => ({ region: 'NONE' }) },
     width: { type: Number, default: 320 },
     height: { type: Number, default: 50 },
@@ -40,6 +67,7 @@ export default {
   data() {
     return {
       decision: null,
+      closed: false,
       rendered: false,
       renderFailed: false,
       foreground: true,
@@ -50,6 +78,12 @@ export default {
       viewTimer: null,
       intersectionObserver: null,
     };
+  },
+  computed: {
+    localizedLabels() {
+      const packs = adsos.COMPLIANCE_I18N_LABELS || {};
+      return packs[this.locale] || packs.en || { adLabel: 'Sponsored', whyThisAd: 'Why this ad', doNotSell: 'Do Not Sell My Info', aiLabel: 'AI-generated' };
+    },
   },
   mounted() {
     if (typeof uni !== 'undefined') {
@@ -77,14 +111,16 @@ export default {
       this.continuousStart = 0;
     },
     buildConfig() {
+      const brandId = this.brandId || 'br_default';
       return {
         endpoint: this.endpoint,
+        brandId,
         request(opts) {
           return new Promise((resolve, reject) => {
             uni.request({
               url: opts.url,
               method: opts.method || 'POST',
-              header: { 'Content-Type': 'application/json' },
+              header: Object.assign({ 'Content-Type': 'application/json', 'X-AdsOS-Brand-ID': brandId }, opts.header || {}),
               data: opts.body,
               success(res) {
                 resolve({ status: res.statusCode, body: res.data });
@@ -97,16 +133,25 @@ export default {
     },
     async loadAd() {
       const cfg = this.buildConfig();
+      this.closed = false;
       this.rendered = false;
       this.renderFailed = false;
       this.anchored = false;
       this.continuousStart = 0;
       try {
         const res = await adsos.requestAd(cfg, {
+          brandId: this.brandId,
           siteId: this.siteId,
           zoneId: this.zoneId,
           publisherId: this.publisherId,
-          device: { type: 'mobile', os: 'uni-app', width: this.width, height: this.height },
+          device: {
+            type: 'mobile',
+            os: 'uni-app',
+            language: this.locale,
+            width: this.width,
+            height: this.height,
+            attestation: this.attestation || undefined,
+          },
           consent: this.consent,
         });
         if (!res.filled || !res.decision) {
@@ -124,6 +169,19 @@ export default {
       } catch (err) {
         this.$emit('error', err);
       }
+    },
+    handleWhyThisAd() {
+      const url = this.decision && this.decision.compliance && this.decision.compliance.why_this_ad_url;
+      if (url && (url.indexOf('https://') === 0 || url.indexOf('http://') === 0)) {
+        this.$emit('why-this-ad', url);
+      }
+    },
+    handleClose() {
+      this.closed = true;
+      if (this.decision && !this.rendered && !this.renderFailed) {
+        void adsos.releaseOnNoRender(this.buildConfig(), this.decision, 'user_closed');
+      }
+      this.$emit('close');
     },
     onImageLoad() {
       if (!this.decision || this.rendered || this.renderFailed) return;
@@ -219,10 +277,32 @@ export default {
 
 <style scoped>
 .adsos-banner {
+  position: relative;
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+.adsos-compliance-bar {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.78);
+  color: #ffffff;
+  font-size: 10px;
+}
+.adsos-why-link {
+  text-decoration: underline;
+}
+.adsos-close-btn {
+  padding: 0 4px;
+  font-weight: 700;
 }
 .adsos-banner-img {
   display: block;

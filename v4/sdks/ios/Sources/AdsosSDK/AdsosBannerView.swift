@@ -19,11 +19,20 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
     private var lastTickAt: Date?
     private var viewabilityTimer: Timer?
     private var observers: [NSObjectProtocol] = []
+    private let complianceBar = UIStackView()
+    private let adLabel = UILabel()
+    private let aiLabel = UILabel()
+    private let whyThisAdButton = UIButton(type: .system)
+    private let doNotSellLabel = UILabel()
+    private let closeButton = UIButton(type: .system)
+    public var locale: String = "en"
 
     public var onFilled: ((AdsosClient.Decision) -> Void)?
     public var onNoFill: (() -> Void)?
     public var onError: ((Error) -> Void)?
     public var onOpenURL: ((URL) -> Void)?
+    public var onWhyThisAd: ((URL) -> Void)?
+    public var onClose: (() -> Void)?
 
     public init(client: AdsosClient, frame: CGRect = .zero) {
         self.client = client
@@ -41,6 +50,7 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
             webView.leadingAnchor.constraint(equalTo: leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
+        setupComplianceBar()
         let nc = NotificationCenter.default
         observers.append(nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             self?.onBackground()
@@ -102,7 +112,93 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
         }
     }
 
+    private func setupComplianceBar() {
+        complianceBar.axis = .horizontal
+        complianceBar.spacing = 6
+        complianceBar.alignment = .center
+        complianceBar.isHidden = true
+        complianceBar.backgroundColor = UIColor.black.withAlphaComponent(0.72)
+        complianceBar.layer.cornerRadius = 4
+        complianceBar.layoutMargins = UIEdgeInsets(top: 2, left: 6, bottom: 2, right: 6)
+        complianceBar.isLayoutMarginsRelativeArrangement = true
+        complianceBar.translatesAutoresizingMaskIntoConstraints = false
+
+        adLabel.font = UIFont.systemFont(ofSize: 10, weight: .semibold)
+        adLabel.textColor = .white
+        aiLabel.font = UIFont.systemFont(ofSize: 10)
+        aiLabel.textColor = .lightGray
+        doNotSellLabel.font = UIFont.systemFont(ofSize: 10)
+        doNotSellLabel.textColor = .lightGray
+
+        whyThisAdButton.titleLabel?.font = UIFont.systemFont(ofSize: 10)
+        whyThisAdButton.setTitleColor(.cyan, for: .normal)
+        whyThisAdButton.addTarget(self, action: #selector(handleWhyThisAdTap), for: .touchUpInside)
+
+        closeButton.setTitle("×", for: .normal)
+        closeButton.titleLabel?.font = UIFont.systemFont(ofSize: 12, weight: .bold)
+        closeButton.setTitleColor(.white, for: .normal)
+        closeButton.accessibilityLabel = "Close ad"
+        closeButton.addTarget(self, action: #selector(handleCloseTap), for: .touchUpInside)
+
+        complianceBar.addArrangedSubview(adLabel)
+        complianceBar.addArrangedSubview(aiLabel)
+        complianceBar.addArrangedSubview(whyThisAdButton)
+        complianceBar.addArrangedSubview(doNotSellLabel)
+        complianceBar.addArrangedSubview(closeButton)
+        addSubview(complianceBar)
+        NSLayoutConstraint.activate([
+            complianceBar.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            complianceBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+        ])
+    }
+
+    private func applyComplianceUI(_ decision: AdsosClient.Decision) {
+        guard let comp = decision.compliance else {
+            complianceBar.isHidden = true
+            return
+        }
+        let pack = AdsosClient.complianceI18nLabels[locale] ?? AdsosClient.complianceI18nLabels["en"]!
+        let showAd = (comp.ad_label_required ?? false) || !(comp.ad_label_text ?? "").isEmpty
+        adLabel.isHidden = !showAd
+        adLabel.text = (comp.ad_label_text?.isEmpty == false) ? comp.ad_label_text : pack["adLabel"]
+
+        let showAI = comp.ai_generated ?? false
+        aiLabel.isHidden = !showAI
+        aiLabel.text = (comp.ai_disclosure_text?.isEmpty == false) ? comp.ai_disclosure_text : pack["aiLabel"]
+
+        let showWhy = (comp.why_this_ad_required ?? false) && !(comp.why_this_ad_url ?? "").isEmpty
+        whyThisAdButton.isHidden = !showWhy
+        whyThisAdButton.setTitle(pack["whyThisAd"] ?? "Why this ad", for: .normal)
+
+        let showDNS = comp.do_not_sell_link ?? false
+        doNotSellLabel.isHidden = !showDNS
+        doNotSellLabel.text = pack["doNotSell"]
+
+        let showClose = comp.one_click_close_required ?? false
+        closeButton.isHidden = !showClose
+
+        complianceBar.isHidden = adLabel.isHidden && aiLabel.isHidden && whyThisAdButton.isHidden && doNotSellLabel.isHidden && closeButton.isHidden
+    }
+
+    @objc private func handleWhyThisAdTap() {
+        guard let raw = activeDecision?.compliance?.why_this_ad_url,
+              let url = URL(string: raw),
+              url.scheme?.lowercased() == "https" || url.scheme?.lowercased() == "http" else { return }
+        onWhyThisAd?(url)
+    }
+
+    @objc private func handleCloseTap() {
+        isHidden = true
+        if let decision = activeDecision, !rendered, !renderFailed {
+            Task { [client] in
+                _ = try? await client.releaseOnNoRender(decision, reason: "user_closed")
+            }
+        }
+        onClose?()
+    }
+
     private func renderDecision(_ decision: AdsosClient.Decision) {
+        applyComplianceUI(decision)
         let html = decision.html ?? ""
         let safeDoc = """
         <!DOCTYPE html><html><head><meta charset="utf-8">

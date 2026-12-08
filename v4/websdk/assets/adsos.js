@@ -197,7 +197,7 @@
         '</div>';
     }
     var closeBtn = tpl.dismissible
-      ? '<button type="button" data-adsos-close="1" aria-label="Close ad" style="position:absolute;top:6px;right:8px;cursor:pointer;border:0;background:rgba(0,0,0,.6);color:#fff;border-radius:12px;padding:2px 8px;font-size:12px">&times;</button>'
+      ? '<button type="button" data-adsos-close="1" aria-label="Close ad" style="position:absolute;top:6px;right:8px;min-width:24px;min-height:24px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;border:0;background:rgba(0,0,0,.6);color:#fff;border-radius:12px;padding:2px 8px;font-size:12px">&times;</button>'
       : '';
     return {
       format: key,
@@ -267,7 +267,7 @@
       : (rawSid !== undefined && rawSid !== null && String(rawSid) !== '' ? String(rawSid) : undefined);
     var navGpc = typeof navigator !== 'undefined' && navigator.globalPrivacyControl === true;
     var gpc = Boolean(c.gpc || navGpc);
-    return {
+    var out = {
       region: (c.region || 'NONE').toUpperCase(),
       tcf: c.tcf || undefined,
       gpp: c.gpp || undefined,
@@ -276,8 +276,14 @@
       gpc: gpc || undefined,
       purposeConsents: Array.isArray(c.purposeConsents) ? c.purposeConsents.slice() : undefined,
       withdrawn: Boolean(c.withdrawn),
-      denied: Boolean(c.denied),
+      denied: Boolean(c.denied)
     };
+    if (c.consentModeV2 && typeof c.consentModeV2 === 'object') out.consentModeV2 = c.consentModeV2;
+    if (c.piplConsent !== undefined) out.piplConsent = Boolean(c.piplConsent);
+    if (c.piplCrossBorderConsent !== undefined) out.piplCrossBorderConsent = Boolean(c.piplCrossBorderConsent);
+    if (c.coppaChildDirected !== undefined) out.coppaChildDirected = Boolean(c.coppaChildDirected);
+    if (typeof c.visitorAge === 'number' && c.visitorAge > 0) out.visitorAge = Math.floor(c.visitorAge);
+    return out;
   }
 
   var VERIFY_WRAPPER_PATH = '/sdk/adsos-verify-wrapper.js';
@@ -612,6 +618,72 @@
     };
   }
 
+  function renderComplianceChrome(container, decision) {
+    if (!container || !decision || !decision.compliance || typeof document === 'undefined' || typeof document.createElement !== 'function') {
+      return null;
+    }
+    var c = decision.compliance;
+    if (!c.ad_label_required && !c.one_click_close_required && !c.why_this_ad_required && !c.ai_generated && !c.do_not_sell_link) {
+      return null;
+    }
+    var bar = document.createElement('div');
+    bar.setAttribute('data-adsos-compliance', '1');
+    bar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;font:11px/1.3 system-ui,sans-serif;color:#334155;background:#f8fafc;padding:2px 6px;border-bottom:1px solid #e2e8f0;';
+    var left = document.createElement('span');
+    var labels = [];
+    if (c.ad_label_required) {
+      labels.push(String(c.ad_label_text || 'Ad'));
+    }
+    if (c.ai_generated && c.ai_disclosure_text) {
+      labels.push(String(c.ai_disclosure_text));
+    }
+    if (c.algorithm_filing_id) {
+      labels.push(String(c.algorithm_filing_id));
+    }
+    left.textContent = labels.join(' · ');
+    bar.appendChild(left);
+    var right = document.createElement('span');
+    right.style.cssText = 'display:inline-flex;align-items:center;gap:8px;';
+    if (c.why_this_ad_required && c.why_this_ad_url) {
+      var why = document.createElement('a');
+      why.href = String(c.why_this_ad_url);
+      why.target = '_blank';
+      why.rel = 'noopener noreferrer';
+      why.textContent = '?';
+      why.setAttribute('aria-label', 'Why this ad');
+      why.style.cssText = 'color:#1d4ed8;text-decoration:underline;font-weight:700;min-width:24px;min-height:24px;display:inline-flex;align-items:center;justify-content:center;';
+      right.appendChild(why);
+    }
+    if (c.do_not_sell_link) {
+      var dns = document.createElement('button');
+      dns.type = 'button';
+      dns.textContent = 'Do Not Sell';
+      dns.setAttribute('aria-label', 'Do Not Sell or Share My Personal Information');
+      dns.style.cssText = 'background:none;border:0;color:#1d4ed8;text-decoration:underline;cursor:pointer;font-size:11px;padding:0;min-height:24px;';
+      dns.onclick = function () {
+        if (typeof root !== 'undefined' && root.AdsosCMP && typeof root.AdsosCMP.open === 'function') {
+          root.AdsosCMP.open();
+        }
+      };
+      right.appendChild(dns);
+    }
+    if (c.one_click_close_required) {
+      var closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.textContent = '×';
+      closeBtn.setAttribute('aria-label', 'Close ad');
+      closeBtn.style.cssText = 'background:#e2e8f0;border:1px solid #94a3b8;border-radius:4px;color:#0f172a;cursor:pointer;font-size:13px;line-height:1;padding:2px 6px;min-width:24px;min-height:24px;display:inline-flex;align-items:center;justify-content:center;';
+      closeBtn.onclick = function () {
+        container.innerHTML = '';
+        container.style.display = 'none';
+      };
+      right.appendChild(closeBtn);
+    }
+    bar.appendChild(right);
+    container.appendChild(bar);
+    return bar;
+  }
+
   function renderAd(container, decision, endpoint, options) {
     var width = decision.width && decision.width > 0 ? decision.width : 300;
     var height = decision.height && decision.height > 0 ? decision.height : 250;
@@ -623,6 +695,7 @@
       container.style.minHeight = height + 'px';
     }
     var mount = container;
+    renderComplianceChrome(container, decision);
     var fmtTpl = buildFormatTemplate(decision.presentation, decision, '');
     if (fmtTpl && typeof document !== 'undefined') {
       var wrapper = document.createElement('div');
@@ -1011,14 +1084,24 @@
       var requestId = c.requestId || randomId('req');
       var probe = await collectProbeEvidence(config, c);
       var pageCtx = collectContextualSignals();
+      var brandId = c.brandId || c.brand_id || config.brandId || config.brand_id || '';
+      var dev = Object.assign({}, c.device || {});
+      var cfgLocale = c.locale || config.locale || '';
+      if (cfgLocale === 'auto' && typeof navigator !== 'undefined' && navigator.language) {
+        cfgLocale = navigator.language;
+      }
+      if (!dev.language && cfgLocale && cfgLocale !== 'auto') {
+        dev.language = cfgLocale;
+      }
       var payload = {
         requestId: requestId,
+        brand_id: brandId || undefined,
         siteId: config.siteId,
         zoneId: config.zoneId,
         publisherId: config.publisherId || '',
         pageUrl: c.pageUrl || (typeof location !== 'undefined' ? location.href : ''),
         userAgent: c.userAgent || (typeof navigator !== 'undefined' ? navigator.userAgent : ''),
-        device: c.device || {},
+        device: dev,
         geo: c.geo || {},
         keywords: c.keywords || [],
         pageTitle: c.pageTitle || pageCtx.pageTitle || undefined,
@@ -1036,6 +1119,7 @@
         format: c.format || '',
       };
       var reqHeaders = {};
+      if (brandId) reqHeaders['X-AdsOS-Brand-ID'] = brandId;
       if (probe.probe_session_id) reqHeaders['X-Adsos-Probe-Session'] = probe.probe_session_id;
       if (probe.sealed_evidence) reqHeaders['X-Adsos-Sealed-Evidence'] = probe.sealed_evidence;
       var res = await send(SDK_PATHS.adRequest, payload, 'POST', { headers: reqHeaders });
@@ -1141,13 +1225,23 @@
     async function requestSpc(slots, ctx) {
       var c = ctx || {};
       var probe = await collectProbeEvidence(config, c);
+      var brandId = c.brandId || c.brand_id || config.brandId || config.brand_id || '';
+      var dev = Object.assign({}, c.device || {});
+      var cfgLocale = c.locale || config.locale || '';
+      if (cfgLocale === 'auto' && typeof navigator !== 'undefined' && navigator.language) {
+        cfgLocale = navigator.language;
+      }
+      if (!dev.language && cfgLocale && cfgLocale !== 'auto') {
+        dev.language = cfgLocale;
+      }
       var payload = {
+        brand_id: brandId || undefined,
         siteId: config.siteId,
         publisherId: config.publisherId || '',
         pageUrl: c.pageUrl || (typeof location !== 'undefined' ? location.href : ''),
         referrer: c.referrer || (typeof document !== 'undefined' ? document.referrer : ''),
         userAgent: c.userAgent || (typeof navigator !== 'undefined' ? navigator.userAgent : ''),
-        device: c.device || {},
+        device: dev,
         geo: c.geo || {},
         keywords: c.keywords || [],
         customKv: c.customKv || undefined,
@@ -1158,7 +1252,9 @@
         sealed_evidence: probe.sealed_evidence || undefined,
         slots: Array.isArray(slots) ? slots : [],
       };
-      return send(SDK_PATHS.spc, payload, 'POST');
+      var reqHeaders = {};
+      if (brandId) reqHeaders['X-AdsOS-Brand-ID'] = brandId;
+      return send(SDK_PATHS.spc, payload, 'POST', { headers: reqHeaders });
     }
 
     async function subscribePush(opts) {
@@ -1221,7 +1317,12 @@
   var AdsOS = {
     version: SDK_VERSION,
     init: function (config) {
-      var slot = typeof document !== 'undefined' ? document.querySelector(config.slot || '[data-zone="' + config.zoneId + '"]') : null;
+      var slot = null;
+      if (config && config.slot && typeof config.slot === 'object') {
+        slot = config.slot;
+      } else if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+        slot = document.querySelector((config && config.slot) || '[data-adsos-zone="' + (config && config.zoneId) + '"], [data-zone="' + (config && config.zoneId) + '"]');
+      }
       if (!slot) return Promise.resolve({ ok: false, error: 'slot_not_found' });
       var sdk = createPublisherSdk(config);
       return sdk.requestAd().then(function (res) {
@@ -1279,6 +1380,7 @@
     observeContinuousViewability: observeContinuousViewability,
     observeAdRender: observeAdRender,
     renderAd: renderAd,
+    renderComplianceChrome: renderComplianceChrome,
     wrapSandboxDocument: wrapSandboxDocument,
     stripExternalScripts: stripExternalScripts,
     extractVerificationFromHtml: extractVerificationFromHtml,

@@ -16,10 +16,14 @@ class AdsosBanner extends StatefulWidget {
   final String deviceType;
   final Map<String, dynamic> consent;
   final String? geoCountry;
+  final String locale;
+  final Map<String, dynamic>? attestation;
   final List<String>? keywords;
   final double width;
   final double height;
   final void Function(Uri target)? onOpenLanding;
+  final void Function(Uri target)? onWhyThisAd;
+  final VoidCallback? onClose;
   final void Function(Map<String, dynamic> decision)? onFilled;
   final VoidCallback? onNoFill;
   final void Function(Object error)? onError;
@@ -33,10 +37,14 @@ class AdsosBanner extends StatefulWidget {
     this.publisherId,
     this.deviceType = 'mobile',
     this.geoCountry,
+    this.locale = 'en',
+    this.attestation,
     this.keywords,
     this.width = 320,
     this.height = 50,
     this.onOpenLanding,
+    this.onWhyThisAd,
+    this.onClose,
     this.onFilled,
     this.onNoFill,
     this.onError,
@@ -48,6 +56,7 @@ class AdsosBanner extends StatefulWidget {
 
 class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
   Map<String, dynamic>? _decision;
+  bool _closed = false;
   bool _rendered = false;
   bool _renderFailed = false;
   bool _anchored = false;
@@ -81,6 +90,7 @@ class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
   }
 
   Future<void> _load() async {
+    _closed = false;
     _rendered = false;
     _renderFailed = false;
     _anchored = false;
@@ -92,9 +102,11 @@ class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
         zoneId: widget.zoneId,
         publisherId: widget.publisherId,
         deviceType: widget.deviceType,
+        language: widget.locale,
         width: widget.width.round(),
         height: widget.height.round(),
         geoCountry: widget.geoCountry,
+        attestation: widget.attestation,
         consent: widget.consent,
         keywords: widget.keywords,
       );
@@ -237,6 +249,27 @@ class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
     }
   }
 
+  void _handleWhyThisAd() {
+    final comp = _decision?['compliance'] as Map<String, dynamic>?;
+    final raw = (comp?['why_this_ad_url'] as String? ?? '').trim();
+    if (raw.startsWith('https://') || raw.startsWith('http://')) {
+      final uri = Uri.tryParse(raw);
+      if (uri != null) {
+        (widget.onWhyThisAd ?? widget.onOpenLanding)?.call(uri);
+      }
+    }
+  }
+
+  void _handleClose() {
+    setState(() {
+      _closed = true;
+    });
+    if (_decision != null && !_rendered && !_renderFailed) {
+      unawaited(widget.client.releaseOnNoRender(_decision!, reason: 'user_closed'));
+    }
+    widget.onClose?.call();
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -251,19 +284,88 @@ class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final decision = _decision;
-    if (decision == null) {
+    if (decision == null || _closed) {
       return SizedBox(width: widget.width, height: widget.height);
     }
     final imageUrl = decision['imageUrl'] as String?;
     final title = (decision['title'] as String? ?? '').trim();
-    return GestureDetector(
-      onTap: _handleTap,
-      child: SizedBox(
-        width: widget.width,
-        height: widget.height,
-        child: imageUrl != null && imageUrl.isNotEmpty
-            ? Image.network(imageUrl, fit: BoxFit.contain)
-            : Center(child: Text(title.isNotEmpty ? title : 'Sponsored')),
+    final comp = decision['compliance'] as Map<String, dynamic>?;
+    final i18n = AdsosClient.complianceI18nLabels[widget.locale] ?? AdsosClient.complianceI18nLabels['en']!;
+    final adLabelText = (comp?['ad_label_text'] as String? ?? '').trim();
+    final showAdLabel = comp != null && ((comp['ad_label_required'] == true) || adLabelText.isNotEmpty);
+    final showAi = comp != null && comp['ai_generated'] == true;
+    final aiText = (comp?['ai_disclosure_text'] as String? ?? '').trim();
+    final showWhy = comp != null && comp['why_this_ad_required'] == true && ((comp['why_this_ad_url'] as String? ?? '').isNotEmpty);
+    final showDns = comp != null && comp['do_not_sell_link'] == true;
+    final showClose = comp != null && comp['one_click_close_required'] == true;
+
+    return SizedBox(
+      width: widget.width,
+      height: widget.height,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              onTap: _handleTap,
+              child: imageUrl != null && imageUrl.isNotEmpty
+                  ? Image.network(imageUrl, fit: BoxFit.contain)
+                  : Center(child: Text(title.isNotEmpty ? title : 'Sponsored')),
+            ),
+          ),
+          if (showAdLabel || showAi || showWhy || showDns || showClose)
+            Positioned(
+              top: 2,
+              right: 2,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xCC0F172A),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (showAdLabel)
+                      Text(
+                        adLabelText.isNotEmpty ? adLabelText : (i18n['adLabel'] ?? 'Sponsored'),
+                        style: const TextStyle(color: Color(0xFFFFFFFF), fontSize: 10),
+                      ),
+                    if (showAi) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        aiText.isNotEmpty ? aiText : (i18n['aiLabel'] ?? 'AI-generated'),
+                        style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 10),
+                      ),
+                    ],
+                    if (showWhy) ...[
+                      const SizedBox(width: 6),
+                      GestureDetector(
+                        onTap: _handleWhyThisAd,
+                        child: Text(
+                          i18n['whyThisAd'] ?? 'Why this ad',
+                          style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 10),
+                        ),
+                      ),
+                    ],
+                    if (showDns) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        i18n['doNotSell'] ?? 'Do Not Sell My Info',
+                        style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 10),
+                      ),
+                    ],
+                    if (showClose) ...[
+                      const SizedBox(width: 6),
+                      GestureDetector(
+                        onTap: _handleClose,
+                        child: const Text('×', style: TextStyle(color: Color(0xFFFFFFFF), fontSize: 12)),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

@@ -9,9 +9,23 @@ import 'dart:math';
 class AdsosClient {
   final Uri endpoint;
   final String requestIdPrefix;
+  final String brandId;
   bool _foreground = true;
 
-  AdsosClient({required this.endpoint, this.requestIdPrefix = 'flt'});
+  AdsosClient({required this.endpoint, this.requestIdPrefix = 'flt', this.brandId = 'br_default'});
+
+  static const Map<String, Map<String, String>> complianceI18nLabels = {
+    'zh-CN': {'adLabel': '广告', 'whyThisAd': '为什么看到此广告', 'doNotSell': '请勿出售个人信息', 'aiLabel': '由AI生成'},
+    'zh-TW': {'adLabel': '廣告', 'whyThisAd': '為什麼看到此廣告', 'doNotSell': '請勿出售個人資訊', 'aiLabel': '由AI生成'},
+    'en': {'adLabel': 'Sponsored', 'whyThisAd': 'Why this ad', 'doNotSell': 'Do Not Sell My Info', 'aiLabel': 'AI-generated'},
+    'ja': {'adLabel': '広告', 'whyThisAd': 'この広告について', 'doNotSell': '個人情報の販売を拒否', 'aiLabel': 'AI生成'},
+    'ko': {'adLabel': '광고', 'whyThisAd': '이 광고 정보', 'doNotSell': '개인정보 판매 거부', 'aiLabel': 'AI 생성'},
+    'es': {'adLabel': 'Publicidad', 'whyThisAd': 'Por qué este anuncio', 'doNotSell': 'No vender mi información', 'aiLabel': 'Generado por IA'},
+    'pt': {'adLabel': 'Publicidade', 'whyThisAd': 'Por que este anúncio', 'doNotSell': 'Não vender minhas informações', 'aiLabel': 'Gerado por IA'},
+    'ru': {'adLabel': 'Реклама', 'whyThisAd': 'Почему эта реклама', 'doNotSell': 'Не продавать данные', 'aiLabel': 'Создано ИИ'},
+    'de': {'adLabel': 'Anzeige', 'whyThisAd': 'Warum diese Anzeige', 'doNotSell': 'Daten nicht verkaufen', 'aiLabel': 'KI-generiert'},
+    'fr': {'adLabel': 'Publicité', 'whyThisAd': 'Pourquoi cette publicité', 'doNotSell': 'Ne pas vendre mes infos', 'aiLabel': 'Généré par IA'},
+  };
 
   void onForeground() => _foreground = true;
   void onBackground() => _foreground = false;
@@ -24,6 +38,11 @@ class AdsosClient {
     String? gppSid,
     String? ccpa,
     bool gpc = false,
+    Map<String, String>? consentModeV2,
+    bool? piplConsent,
+    bool? piplCrossBorderConsent,
+    bool coppaChildDirected = false,
+    int? visitorAge,
     List<String>? purposeConsents,
     bool withdrawn = false,
     bool denied = false,
@@ -38,11 +57,17 @@ class AdsosClient {
     if (gppSid != null) c['gppSid'] = gppSid;
     if (ccpa != null) c['ccpa'] = ccpa;
     if (gpc) c['gpc'] = true;
+    if (consentModeV2 != null) c['consentModeV2'] = consentModeV2;
+    if (piplConsent != null) c['piplConsent'] = piplConsent;
+    if (piplCrossBorderConsent != null) c['piplCrossBorderConsent'] = piplCrossBorderConsent;
+    if (coppaChildDirected) c['coppaChildDirected'] = true;
+    if (visitorAge != null && visitorAge > 0) c['visitorAge'] = visitorAge;
     if (purposeConsents != null) c['purposeConsents'] = purposeConsents;
     return c;
   }
 
   Future<Map<String, dynamic>?> requestAd({
+    String? requestBrandId,
     required String siteId,
     required String zoneId,
     String? publisherId,
@@ -51,6 +76,7 @@ class AdsosClient {
     int? width,
     int? height,
     String? geoCountry,
+    Map<String, dynamic>? attestation,
     required Map<String, dynamic> consent,
     List<String>? keywords,
     String? userKey,
@@ -58,8 +84,10 @@ class AdsosClient {
   }) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     final rnd = Random().nextInt(0xFFFFFFFF).toRadixString(36);
+    final effectiveBrand = requestBrandId ?? brandId;
     final payload = <String, dynamic>{
       'requestId': '${requestIdPrefix}_${now.toRadixString(36)}_$rnd',
+      'brand_id': effectiveBrand,
       'siteId': siteId,
       'zoneId': zoneId,
       if (publisherId != null) 'publisherId': publisherId,
@@ -71,6 +99,7 @@ class AdsosClient {
         if (language != null) 'language': language,
         if (width != null) 'width': width,
         if (height != null) 'height': height,
+        if (attestation != null) 'attestation': attestation,
       },
       'geo': {if (geoCountry != null) 'country': geoCountry},
       'consent': consent,
@@ -82,6 +111,7 @@ class AdsosClient {
       final req = await client.postUrl(endpoint.replace(path: '/v1/ad/request'));
       req.headers.contentType = ContentType.json;
       req.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+      req.headers.set('X-AdsOS-Brand-ID', effectiveBrand);
       req.write(jsonEncode(payload));
       final resp = await req.close();
       if (resp.statusCode == 204) return null;

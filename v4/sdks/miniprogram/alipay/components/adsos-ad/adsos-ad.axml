@@ -1,0 +1,9 @@
+<view class="adsos-mp-ad" a:if="{{visible && decision}}">
+  <view class="adsos-mp-bar">
+    <text class="adsos-mp-label">{{adLabel}}</text>
+    <text class="adsos-mp-ai" a:if="{{decision.compliance && decision.compliance.ai_generated}}">{{decision.compliance.ai_disclosure_text}}</text>
+    <text class="adsos-mp-why" a:if="{{decision.compliance && decision.compliance.why_this_ad_required && decision.compliance.why_this_ad_url}}" onTap="onWhyThisAd">{{whyThisAdLabel}}</text>
+    <button class="adsos-mp-close" a:if="{{decision.compliance && decision.compliance.one_click_close_required}}" onTap="onClose">×</button>
+  </view>
+  <image class="adsos-mp-img" a:if="{{decision.imageUrl}}" src="{{decision.imageUrl}}" mode="widthFix" onTap="onTap" />
+</view>

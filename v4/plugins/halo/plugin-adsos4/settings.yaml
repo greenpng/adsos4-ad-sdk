@@ -1,0 +1,41 @@
+apiVersion: v1alpha1
+kind: Setting
+metadata:
+  name: plugin-adsos4-settings
+spec:
+  forms:
+    - group: basic
+      label: AdsOS 4 Settings
+      formSchema:
+        - $formkit: text
+          name: brand_id
+          label: Brand ID
+          value: br_default
+        - $formkit: text
+          name: site_id
+          label: Site ID
+          value: ""
+        - $formkit: text
+          name: default_zone_id
+          label: Default Zone ID
+          value: ""
+        - $formkit: url
+          name: display_origin
+          label: Display Origin
+          value: ""
+        - $formkit: url
+          name: publisher_api_origin
+          label: Publisher API Origin
+          value: ""
+        - $formkit: text
+          name: locale
+          label: Locale
+          value: auto
+        - $formkit: checkbox
+          name: cmp_enabled
+          label: CMP Enabled
+          value: true
+        - $formkit: checkbox
+          name: anti_adblock_proxy
+          label: Anti-Adblock First-Party Proxy
+          value: true

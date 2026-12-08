@@ -1,0 +1,10 @@
+name = "adsos4-shopify"
+license = "MIT"
+client_id = "adsos4_shopify_ext"
+application_url = "https://display.example.com/plugins/shopify"
+
+[app_proxy]
+url = "https://display.example.com/v1"
+subpath = "adsos4"
+prefix = "apps"
+tls_verify = true

@@ -10,7 +10,7 @@ function newRequestId(prefix, now) {
 function normalizeConsent(raw) {
   var c = raw || { region: 'NONE' };
   var gppSid = c.gppSid !== undefined ? c.gppSid : c.gpp_sid;
-  return {
+  var out = {
     region: c.region || 'NONE',
     tcf: c.tcf || undefined,
     gpp: c.gpp || undefined,
@@ -21,12 +21,35 @@ function normalizeConsent(raw) {
     withdrawn: Boolean(c.withdrawn),
     denied: Boolean(c.denied),
   };
+  if (c.consentModeV2) out.consentModeV2 = c.consentModeV2;
+  if (c.piplConsent !== undefined) out.piplConsent = Boolean(c.piplConsent);
+  if (c.piplCrossBorderConsent !== undefined) out.piplCrossBorderConsent = Boolean(c.piplCrossBorderConsent);
+  if (c.coppaChildDirected !== undefined) out.coppaChildDirected = Boolean(c.coppaChildDirected);
+  if (typeof c.visitorAge === 'number' && c.visitorAge > 0) out.visitorAge = Math.floor(c.visitorAge);
+  return out;
 }
+
+var COMPLIANCE_I18N_LABELS = {
+  'zh-CN': { adLabel: '广告', whyThisAd: '为什么看到此广告', doNotSell: '请勿出售个人信息', aiLabel: '由AI生成' },
+  'zh-TW': { adLabel: '廣告', whyThisAd: '為什麼看到此廣告', doNotSell: '請勿出售個人資訊', aiLabel: '由AI生成' },
+  'en': { adLabel: 'Sponsored', whyThisAd: 'Why this ad', doNotSell: 'Do Not Sell My Info', aiLabel: 'AI-generated' },
+  'ja': { adLabel: '広告', whyThisAd: 'この広告について', doNotSell: '個人情報の販売を拒否', aiLabel: 'AI生成' },
+  'ko': { adLabel: '광고', whyThisAd: '이 광고 정보', doNotSell: '개인정보 판매 거부', aiLabel: 'AI 생성' },
+  'es': { adLabel: 'Publicidad', whyThisAd: 'Por qué este anuncio', doNotSell: 'No vender mi información', aiLabel: 'Generado por IA' },
+  'pt': { adLabel: 'Publicidade', whyThisAd: 'Por que este anúncio', doNotSell: 'Não vender minhas informações', aiLabel: 'Gerado por IA' },
+  'ru': { adLabel: 'Реклама', whyThisAd: 'Почему эта реклама', doNotSell: 'Не продавать данные', aiLabel: 'Создано ИИ' },
+  'de': { adLabel: 'Anzeige', whyThisAd: 'Warum diese Anzeige', doNotSell: 'Daten nicht verkaufen', aiLabel: 'KI-generiert' },
+  'fr': { adLabel: 'Publicité', whyThisAd: 'Pourquoi cette publicité', doNotSell: 'Ne pas vendre mes infos', aiLabel: 'Généré par IA' }
+};
 
 function buildPayload(cfg, input, now) {
   var dev = Object.assign({ type: 'mobile', os: 'uni-app' }, input.device || {});
+  if (input.attestation && !dev.attestation) {
+    dev.attestation = input.attestation;
+  }
   return {
     requestId: newRequestId(cfg.requestIdPrefix || 'uni', now),
+    brand_id: input.brandId || cfg.brandId || 'br_default',
     siteId: input.siteId,
     zoneId: input.zoneId,
     publisherId: input.publisherId || '',
@@ -78,6 +101,7 @@ async function requestAd(cfg, input) {
   var resp = await cfg.request({
     url: base + '/v1/ad/request',
     method: 'POST',
+    header: { 'Content-Type': 'application/json', 'X-AdsOS-Brand-ID': input.brandId || cfg.brandId || 'br_default' },
     body: payload,
   });
   return parseDecision(resp.status, resp.body);
@@ -88,6 +112,7 @@ async function postEventsBatch(cfg, events) {
   return cfg.request({
     url: base + '/v1/events/batch',
     method: 'POST',
+    header: { 'Content-Type': 'application/json', 'X-AdsOS-Brand-ID': cfg.brandId || 'br_default' },
     body: { events: events },
   });
 }
@@ -95,6 +120,7 @@ async function postEventsBatch(cfg, events) {
 function buildVastUrl(cfg, siteId, zoneId, placement) {
   var base = String(cfg.endpoint).replace(/\/$/, '');
   var q = new URLSearchParams({ site: siteId, zone: zoneId, placement: placement || 'in_stream' });
+  if (cfg.brandId) q.set('brand_id', cfg.brandId);
   return base + '/v1/vast?' + q.toString();
 }
 
@@ -104,6 +130,7 @@ async function releaseOnNoRender(cfg, decision, reason) {
   return cfg.request({
     url: base + '/v1/reservations/release',
     method: 'POST',
+    header: { 'Content-Type': 'application/json', 'X-AdsOS-Brand-ID': cfg.brandId || 'br_default' },
     body: { request_id: proof.rid, exp: proof.exp, sig: proof.sig, reason: reason || 'no_render' },
   });
 }
@@ -164,6 +191,7 @@ function resolveSafeLanding(decision) {
 }
 
 module.exports = {
+  COMPLIANCE_I18N_LABELS: COMPLIANCE_I18N_LABELS,
   normalizeConsent: normalizeConsent,
   buildPayload: buildPayload,
   computeViewportRatioBps: computeViewportRatioBps,

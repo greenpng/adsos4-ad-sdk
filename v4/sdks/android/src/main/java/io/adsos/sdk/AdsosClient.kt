@@ -16,8 +16,34 @@ import java.util.UUID
 class AdsosClient(
     private val endpoint: String,
     private val requestIdPrefix: String = "and",
+    private val brandId: String = "br_default",
 ) {
     private val base = endpoint.trimEnd('/')
+
+    data class DeviceAttestation(
+        val kind: String,
+        val token: String,
+        val timestamp: Long? = null,
+        val appId: String? = null,
+    )
+
+    data class ComplianceDecision(
+        val matchedPacks: List<String> = emptyList(),
+        val matchedPackVersions: List<String> = emptyList(),
+        val partyCountries: List<String> = emptyList(),
+        val privacyMode: String = "contextual_only",
+        val adLabelRequired: Boolean = false,
+        val adLabelText: String = "",
+        val oneClickCloseRequired: Boolean = false,
+        val whyThisAdRequired: Boolean = false,
+        val whyThisAdUrl: String = "",
+        val aiGenerated: Boolean = false,
+        val aiDisclosureText: String = "",
+        val algorithmFilingId: String = "",
+        val doNotSellLink: Boolean = false,
+        val dataResidencyRegion: String = "",
+        val crossBorderConsentRequired: Boolean = false,
+    )
 
     data class Consent(
         val region: String = "NONE",
@@ -26,12 +52,18 @@ class AdsosClient(
         val gppSid: String? = null,
         val ccpa: String? = null,
         val gpc: Boolean = false,
+        val consentModeV2: Map<String, String>? = null,
+        val piplConsent: Boolean? = null,
+        val piplCrossBorderConsent: Boolean? = null,
+        val coppaChildDirected: Boolean = false,
+        val visitorAge: Int? = null,
         val purposeConsents: List<String>? = null,
         val withdrawn: Boolean = false,
         val denied: Boolean = false,
     )
 
     data class AdInput(
+        val brandId: String? = null,
         val siteId: String,
         val zoneId: String,
         val publisherId: String? = null,
@@ -40,12 +72,28 @@ class AdsosClient(
         val width: Int? = null,
         val height: Int? = null,
         val geoCountry: String? = null,
+        val attestation: DeviceAttestation? = null,
         val consent: Consent = Consent(),
         val keywords: List<String>? = null,
         val userKey: String? = null,
         val sessionId: String? = null,
         val presentation: String? = null,
     )
+
+    companion object {
+        val COMPLIANCE_I18N_LABELS: Map<String, Map<String, String>> = mapOf(
+            "zh-CN" to mapOf("adLabel" to "广告", "whyThisAd" to "为什么看到此广告", "doNotSell" to "请勿出售个人信息", "aiLabel" to "由AI生成"),
+            "zh-TW" to mapOf("adLabel" to "廣告", "whyThisAd" to "為什麼看到此廣告", "doNotSell" to "請勿出售個人資訊", "aiLabel" to "由AI生成"),
+            "en" to mapOf("adLabel" to "Sponsored", "whyThisAd" to "Why this ad", "doNotSell" to "Do Not Sell My Info", "aiLabel" to "AI-generated"),
+            "ja" to mapOf("adLabel" to "広告", "whyThisAd" to "この広告について", "doNotSell" to "個人情報の販売を拒否", "aiLabel" to "AI生成"),
+            "ko" to mapOf("adLabel" to "광고", "whyThisAd" to "이 광고 정보", "doNotSell" to "개인정보 판매 거부", "aiLabel" to "AI 생성"),
+            "es" to mapOf("adLabel" to "Publicidad", "whyThisAd" to "Por qué este anuncio", "doNotSell" to "No vender mi información", "aiLabel" to "Generado por IA"),
+            "pt" to mapOf("adLabel" to "Publicidade", "whyThisAd" to "Por que este anúncio", "doNotSell" to "Não vender minhas informações", "aiLabel" to "Gerado por IA"),
+            "ru" to mapOf("adLabel" to "Реклама", "whyThisAd" to "Почему эта реклама", "doNotSell" to "Не продавать данные", "aiLabel" to "Создано ИИ"),
+            "de" to mapOf("adLabel" to "Anzeige", "whyThisAd" to "Warum diese Anzeige", "doNotSell" to "Daten nicht verkaufen", "aiLabel" to "KI-generiert"),
+            "fr" to mapOf("adLabel" to "Publicité", "whyThisAd" to "Pourquoi cette publicité", "doNotSell" to "Ne pas vendre mes infos", "aiLabel" to "Généré par IA"),
+        )
+    }
 
     data class TrackerProof(
         val rid: String,
@@ -72,6 +120,7 @@ class AdsosClient(
         val clickUrl: String,
         val landingUrl: String,
         val deepLinkUrl: String?,
+        val compliance: ComplianceDecision? = null,
     )
 
     sealed class AdResult {
@@ -84,6 +133,7 @@ class AdsosClient(
         val requestId = "${requestIdPrefix}_${now.toString(36)}_${UUID.randomUUID().toString().take(8)}"
         val body = JSONObject().apply {
             put("requestId", requestId)
+            put("brand_id", input.brandId ?: brandId)
             put("siteId", input.siteId)
             put("zoneId", input.zoneId)
             input.publisherId?.let { put("publisherId", it) }
@@ -96,6 +146,14 @@ class AdsosClient(
                 input.language?.let { put("language", it) }
                 input.width?.let { put("width", it) }
                 input.height?.let { put("height", it) }
+                input.attestation?.let { att ->
+                    put("attestation", JSONObject().apply {
+                        put("kind", att.kind)
+                        put("token", att.token)
+                        att.timestamp?.let { put("timestamp", it) }
+                        att.appId?.let { put("app_id", it) }
+                    })
+                }
             })
             put("geo", JSONObject().apply {
                 input.geoCountry?.let { put("country", it) }
@@ -107,6 +165,11 @@ class AdsosClient(
                 input.consent.gppSid?.let { put("gppSid", it) }
                 input.consent.ccpa?.let { put("ccpa", it) }
                 if (input.consent.gpc) put("gpc", true)
+                input.consent.consentModeV2?.let { cm -> put("consentModeV2", JSONObject(cm)) }
+                input.consent.piplConsent?.let { put("piplConsent", it) }
+                input.consent.piplCrossBorderConsent?.let { put("piplCrossBorderConsent", it) }
+                if (input.consent.coppaChildDirected) put("coppaChildDirected", true)
+                input.consent.visitorAge?.let { put("visitorAge", it) }
                 if (!input.consent.purposeConsents.isNullOrEmpty()) {
                     put("purposeConsents", JSONArray(input.consent.purposeConsents))
                 }
@@ -125,6 +188,7 @@ class AdsosClient(
         conn.readTimeout = 10_000
         conn.setRequestProperty("Content-Type", "application/json")
         conn.setRequestProperty("Cache-Control", "no-store")
+        conn.setRequestProperty("X-AdsOS-Brand-ID", input.brandId ?: brandId)
         conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         val status = conn.responseCode
         if (status == 204) {
@@ -140,6 +204,8 @@ class AdsosClient(
         val root = JSONObject(text)
         val d = root.getJSONObject("decision")
         val trk = d.getJSONObject("trackers")
+        val compObj = d.optJSONObject("compliance")
+        val compliance = compObj?.let { parseCompliance(it) }
         return AdResult.Filled(
             Decision(
                 requestId = d.optString("requestId", requestId),
@@ -160,7 +226,48 @@ class AdsosClient(
                 clickUrl = absolute(trk.getString("click")),
                 landingUrl = d.optString("landingUrl"),
                 deepLinkUrl = d.optString("deepLinkUrl").takeIf { it.isNotEmpty() },
+                compliance = compliance,
             ),
+        )
+    }
+
+    private fun jsonStringList(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<String>(arr.length())
+        for (i in 0 until arr.length()) {
+            val s = arr.optString(i, "")
+            if (s.isNotEmpty()) out.add(s)
+        }
+        return out
+    }
+
+    fun parseCompliance(obj: JSONObject): ComplianceDecision = ComplianceDecision(
+        matchedPacks = jsonStringList(obj.optJSONArray("matched_packs")),
+        matchedPackVersions = jsonStringList(obj.optJSONArray("matched_pack_versions")),
+        partyCountries = jsonStringList(obj.optJSONArray("party_countries")),
+        privacyMode = obj.optString("privacy_mode", "contextual_only"),
+        adLabelRequired = obj.optBoolean("ad_label_required", false),
+        adLabelText = obj.optString("ad_label_text", ""),
+        oneClickCloseRequired = obj.optBoolean("one_click_close_required", false),
+        whyThisAdRequired = obj.optBoolean("why_this_ad_required", false),
+        whyThisAdUrl = obj.optString("why_this_ad_url", ""),
+        aiGenerated = obj.optBoolean("ai_generated", false),
+        aiDisclosureText = obj.optString("ai_disclosure_text", ""),
+        algorithmFilingId = obj.optString("algorithm_filing_id", ""),
+        doNotSellLink = obj.optBoolean("do_not_sell_link", false),
+        dataResidencyRegion = obj.optString("data_residency_region", ""),
+        crossBorderConsentRequired = obj.optBoolean("cross_border_consent_required", false),
+    )
+
+    fun resolveComplianceUiStrings(decision: Decision, locale: String = "en"): Map<String, String> {
+        val pack = COMPLIANCE_I18N_LABELS[locale] ?: COMPLIANCE_I18N_LABELS["en"]!!
+        val c = decision.compliance
+        return mapOf(
+            "adLabel" to (c?.adLabelText?.takeIf { it.isNotEmpty() } ?: pack["adLabel"] ?: "Sponsored"),
+            "whyThisAd" to (pack["whyThisAd"] ?: "Why this ad"),
+            "whyThisAdUrl" to (c?.whyThisAdUrl ?: ""),
+            "doNotSell" to (pack["doNotSell"] ?: "Do Not Sell My Info"),
+            "aiLabel" to (c?.aiDisclosureText?.takeIf { it.isNotEmpty() } ?: pack["aiLabel"] ?: "AI-generated"),
         )
     }
 

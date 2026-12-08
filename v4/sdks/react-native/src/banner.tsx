@@ -3,6 +3,7 @@ import { AppState, Dimensions, Image, Linking, Pressable, Text, View } from 'rea
 import {
   AdRequestInput,
   AdsosRnConfig,
+  COMPLIANCE_I18N_LABELS,
   computeRectVisibilityBps,
   Decision,
   releaseOnNoRender,
@@ -16,12 +17,15 @@ import {
 export interface AdsosBannerProps {
   config: AdsosRnConfig;
   input: AdRequestInput;
+  locale?: string;
   width?: number;
   height?: number;
   onFilled?: (decision: Decision) => void;
   onNoFill?: () => void;
   onError?: (err: unknown) => void;
   onOpenLanding?: (url: string) => void;
+  onWhyThisAd?: (url: string) => void;
+  onClose?: () => void;
 }
 
 /**
@@ -32,8 +36,9 @@ export interface AdsosBannerProps {
  * and validates landing URLs fail-closed.
  */
 export function AdsosBanner(props: AdsosBannerProps) {
-  const { config, input, width = 320, height = 50, onFilled, onNoFill, onError, onOpenLanding } = props;
+  const { config, input, locale = 'en', width = 320, height = 50, onFilled, onNoFill, onError, onOpenLanding, onWhyThisAd, onClose } = props;
   const [decision, setDecision] = useState<Decision | null>(null);
+  const [closed, setClosed] = useState(false);
   const viewRef = useRef<View | null>(null);
   const renderedRef = useRef(false);
   const renderFailedRef = useRef(false);
@@ -118,6 +123,7 @@ export function AdsosBanner(props: AdsosBannerProps) {
 
   useEffect(() => {
     let cancelled = false;
+    setClosed(false);
     stopPoller();
     renderedRef.current = false;
     renderFailedRef.current = false;
@@ -174,13 +180,42 @@ export function AdsosBanner(props: AdsosBannerProps) {
     }
   };
 
-  if (!decision) {
+  const handleWhyThisAd = () => {
+    const url = decision?.compliance?.why_this_ad_url || '';
+    if (url.startsWith('https://') || url.startsWith('http://')) {
+      if (onWhyThisAd) {
+        onWhyThisAd(url);
+      } else if (onOpenLanding) {
+        onOpenLanding(url);
+      } else {
+        void Linking.openURL(url);
+      }
+    }
+  };
+
+  const handleClose = () => {
+    setClosed(true);
+    if (decisionRef.current && !renderedRef.current && !renderFailedRef.current) {
+      void releaseOnNoRender(config, decisionRef.current, 'user_closed');
+    }
+    onClose?.();
+  };
+
+  if (!decision || closed) {
     return <View style={{ width, height }} />;
   }
 
   const hasImage = Boolean(decision.imageUrl);
+  const comp = decision.compliance;
+  const i18n = COMPLIANCE_I18N_LABELS[locale] || COMPLIANCE_I18N_LABELS.en;
+  const showAdLabel = Boolean(comp && (comp.ad_label_required || comp.ad_label_text));
+  const showAi = Boolean(comp && comp.ai_generated);
+  const showWhy = Boolean(comp && comp.why_this_ad_required && comp.why_this_ad_url);
+  const showDns = Boolean(comp && comp.do_not_sell_link);
+  const showClose = Boolean(comp && comp.one_click_close_required);
+
   return (
-    <View ref={viewRef} collapsable={false}>
+    <View ref={viewRef} collapsable={false} style={{ width, height, position: 'relative' }}>
       <Pressable onPress={handlePress} style={{ width, height, overflow: 'hidden' }} accessibilityRole="link">
         {hasImage ? (
           <Image
@@ -199,6 +234,46 @@ export function AdsosBanner(props: AdsosBannerProps) {
           </View>
         )}
       </Pressable>
+      {(showAdLabel || showAi || showWhy || showDns || showClose) && (
+        <View
+          style={{
+            position: 'absolute',
+            top: 2,
+            right: 2,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 6,
+            paddingHorizontal: 6,
+            paddingVertical: 2,
+            borderRadius: 4,
+            backgroundColor: 'rgba(15, 23, 42, 0.8)',
+          }}
+        >
+          {showAdLabel && (
+            <Text style={{ color: '#fff', fontSize: 10 }}>
+              {comp?.ad_label_text || i18n.adLabel}
+            </Text>
+          )}
+          {showAi && (
+            <Text style={{ color: '#cbd5e1', fontSize: 10 }}>
+              {comp?.ai_disclosure_text || i18n.aiLabel}
+            </Text>
+          )}
+          {showWhy && (
+            <Pressable onPress={handleWhyThisAd} accessibilityRole="link">
+              <Text style={{ color: '#38bdf8', fontSize: 10 }}>{i18n.whyThisAd}</Text>
+            </Pressable>
+          )}
+          {showDns && (
+            <Text style={{ color: '#cbd5e1', fontSize: 10 }}>{i18n.doNotSell}</Text>
+          )}
+          {showClose && (
+            <Pressable onPress={handleClose} accessibilityRole="button" accessibilityLabel="Close ad">
+              <Text style={{ color: '#fff', fontSize: 12 }}>×</Text>
+            </Pressable>
+          )}
+        </View>
+      )}
     </View>
   );
 }
