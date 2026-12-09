@@ -12,17 +12,62 @@ class Adsos4Proxy extends AbstractController
 {
     public const LICENSE = 'MIT';
 
+    private const ALLOWED_PATHS = [
+        '/v1/ad/request'              => 'application/json',
+        '/v1/ad/url'                  => 'application/json',
+        '/v1/bid'                     => 'application/json',
+        '/v1/events'                  => 'application/json',
+        '/v1/events/batch'            => 'application/json',
+        '/v1/imp'                     => 'application/json',
+        '/v1/view'                    => 'application/json',
+        '/v1/click'                   => 'application/json',
+        '/v1/track/click'             => 'application/json',
+        '/v1/sdk/config'              => 'application/json',
+        '/sdk/adsos.js'               => 'application/javascript; charset=utf-8',
+        '/sdk/adsos-vast.js'          => 'application/javascript; charset=utf-8',
+        '/sdk/adsos4-universal.js'    => 'application/javascript; charset=utf-8',
+        '/sdk/adsos-rt.js'            => 'application/javascript; charset=utf-8',
+        '/sdk/adsos-cmp.js'           => 'application/javascript; charset=utf-8',
+        '/sdk/adsos-verify-wrapper.js' => 'application/javascript; charset=utf-8',
+        '/v1/vast'                    => 'application/xml; charset=utf-8',
+        '/v1/ad/vast'                 => 'application/xml; charset=utf-8',
+        '/v1/reservations/release'    => 'application/json',
+        '/v1/verification/events'     => 'application/json',
+        '/v1/spc'                     => 'application/json',
+        '/v1/why-this-ad'             => 'text/html; charset=utf-8',
+        '/v1/public/ad-feedback'      => 'application/json',
+        '/v1/public/cmp/receipt'      => 'application/json',
+    ];
+
+    public static function bundledConfig(): array
+    {
+        $file = dirname(__DIR__, 2) . '/adsos4-config.json';
+        if (!is_file($file)) {
+            return [];
+        }
+        $parsed = json_decode((string) file_get_contents($file), true);
+        return is_array($parsed) ? $parsed : [];
+    }
+
     public static function getSettings(): array
     {
         $opts = \XF::options();
+        $proxySecret = (string) ($opts->adsos4_proxy_secret ?? '');
+        if ($proxySecret === '') {
+            $bundled = self::bundledConfig();
+            $proxySecret = (string) ($bundled['proxy_secret'] ?? '');
+        }
         return [
-            'brand_id'             => (string) ($opts->adsos4_brand_id ?? 'br_default'),
+            'brand_id'             => (string) ($opts->adsos4_brand_id ?? ''),
+            'proxy_secret'         => $proxySecret,
             'site_id'              => (string) ($opts->adsos4_site_id ?? ''),
             'default_zone_id'      => (string) ($opts->adsos4_default_zone_id ?? ($opts->adsos4_zone_id ?? '')),
             'display_origin'       => rtrim((string) ($opts->adsos4_display_origin ?? ''), '/'),
             'publisher_api_origin' => rtrim((string) ($opts->adsos4_publisher_api_origin ?? ''), '/'),
             'locale'               => (string) ($opts->adsos4_locale ?? 'auto'),
             'cmp_enabled'          => (bool) ($opts->adsos4_cmp_enabled ?? true),
+            'cmp_mode'             => (string) ($opts->adsos4_cmp_mode ?? 'auto'),
+            'format'               => (string) ($opts->adsos4_format ?? 'banner'),
             'anti_adblock_proxy'   => (bool) ($opts->adsos4_anti_adblock_proxy ?? true),
         ];
     }
@@ -30,22 +75,67 @@ class Adsos4Proxy extends AbstractController
     public function actionProxy()
     {
         $cfg = self::getSettings();
-        $path = '/' . ltrim((string) $this->filter('path', 'str'), '/');
-        $allowed = ['/sdk/adsos.js', '/sdk/adsos-rt.js', '/sdk/adsos-cmp.js', '/sdk/adsos4-universal.js', '/v1/ad/request', '/v1/events/batch'];
-        if (empty($cfg['anti_adblock_proxy']) || $cfg['display_origin'] === '' || !\in_array($path, $allowed, true)) {
+        $method = strtoupper((string) $this->request->getRequestMethod());
+        if (!\in_array($method, ['GET', 'POST', 'OPTIONS'], true)) {
+            return $this->error('method_not_allowed', 405);
+        }
+        $rawPath = trim((string) $this->filter('path', 'str'));
+        $qPos = strpos($rawPath, '?');
+        $pathOnly = $qPos === false ? $rawPath : substr($rawPath, 0, $qPos);
+        $query = $qPos === false ? (string) ($_SERVER['QUERY_STRING'] ?? '') : substr($rawPath, $qPos + 1);
+        if (str_contains($pathOnly, '..')) {
             return $this->error('forbidden_proxy_path', 403);
         }
+        $path = '/' . ltrim($pathOnly, '/');
+        if (empty($cfg['anti_adblock_proxy']) || $cfg['display_origin'] === '' || !isset(self::ALLOWED_PATHS[$path])) {
+            return $this->error('forbidden_proxy_path', 403);
+        }
+        if ($method === 'OPTIONS') {
+            return $this->view('', '', ['body' => '', 'status' => 204]);
+        }
+        $requestUri = $path . ($query !== '' ? '?' . $query : '');
+        $fwdFor = trim((string) ($_SERVER['REMOTE_ADDR'] ?? $this->request->getIp() ?? ''));
+        $fwdUA = substr(trim((string) ($_SERVER['HTTP_USER_AGENT'] ?? '')), 0, 512);
+        $siteId = trim($cfg['site_id']);
+        $ts = (string) time();
+
+        $headers = [
+            'Accept'                  => '*/*',
+            'X-AdsOS-Proxy-Site-ID'   => $siteId,
+            'X-AdsOS-Proxy-Timestamp' => $ts,
+        ];
+        if ($method === 'POST') {
+            $headers['Content-Type'] = 'application/json';
+            $headers['Accept'] = 'application/json';
+        }
+        if ($cfg['brand_id'] !== '') {
+            $headers['X-AdsOS-Brand-ID'] = $cfg['brand_id'];
+        }
+        if ($fwdFor !== '') {
+            $headers['X-AdsOS-Forwarded-For'] = $fwdFor;
+        }
+        if ($fwdUA !== '') {
+            $headers['X-AdsOS-Forwarded-UA'] = $fwdUA;
+            $headers['User-Agent'] = $fwdUA;
+        }
+        $secret = trim($cfg['proxy_secret']);
+        if ($secret !== '' && $fwdFor !== '') {
+            $canonical = $ts . "\n" . $siteId . "\n" . $fwdFor . "\n" . $fwdUA . "\n" . $method . "\n" . $requestUri;
+            $headers['X-AdsOS-Proxy-Signature'] = hash_hmac('sha256', $canonical, $secret);
+        }
+
         $client = \XF::app()->http()->client();
-        $resp = $client->request($this->request->getRequestMethod(), $cfg['display_origin'] . $path, [
+        $resp = $client->request($method, $cfg['display_origin'] . $requestUri, [
             'verify' => true,
             'timeout' => 5.0,
-            'headers' => [
-                'Content-Type' => 'application/json',
-                'X-AdsOS-Brand-ID' => $cfg['brand_id'] !== '' ? $cfg['brand_id'] : 'br_default',
-            ],
-            'body' => $this->request->getInputRaw(),
+            'headers' => $headers,
+            'body' => $method === 'POST' ? $this->request->getInputRaw() : null,
         ]);
-        return $this->view('', '', ['body' => (string) $resp->getBody(), 'status' => $resp->getStatusCode()]);
+        return $this->view('', '', [
+            'body' => (string) $resp->getBody(),
+            'status' => $resp->getStatusCode(),
+            'content_type' => $resp->getHeaderLine('Content-Type') ?: self::ALLOWED_PATHS[$path],
+        ]);
     }
 
     public function actionAdsTxt()
@@ -55,13 +145,14 @@ class Adsos4Proxy extends AbstractController
         if ($pubApi === '' || $cfg['site_id'] === '') {
             return $this->message('');
         }
+        $headers = ['Accept' => 'text/plain'];
+        if ($cfg['brand_id'] !== '') {
+            $headers['X-AdsOS-Brand-ID'] = $cfg['brand_id'];
+        }
         $resp = \XF::app()->http()->client()->get($pubApi . '/v1/sites/' . rawurlencode($cfg['site_id']) . '/ads-txt', [
             'verify' => true,
             'timeout' => 5.0,
-            'headers' => [
-                'Accept' => 'text/plain',
-                'X-AdsOS-Brand-ID' => $cfg['brand_id'] !== '' ? $cfg['brand_id'] : 'br_default',
-            ],
+            'headers' => $headers,
         ]);
         return $this->message((string) $resp->getBody());
     }

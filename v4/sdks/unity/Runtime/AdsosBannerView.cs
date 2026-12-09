@@ -10,30 +10,51 @@ namespace Adsos.Sdk
     /// <summary>
     /// AdsOS 4.0 Unity lifecycle-aware banner view.
     /// Gates impression beacons strictly on real Texture2D load (releasing unrendered holds on failure),
-    /// measures real RectTransform viewport intersection across foreground frames, and pauses on background/focus loss.
+    /// renders sanitized passback HTML fallback with zero billing beacons when passback == true,
+    /// measures real RectTransform viewport intersection across foreground frames, tracks real
+    /// clicks + safe landing URLs, and exposes Ad / Why this ad / Do Not Sell / Report-Mute / Close UI.
     /// </summary>
     public sealed class AdsosBannerView : MonoBehaviour
     {
         public AdsosClient client;
         public RawImage targetImage;
+        public Text passbackText;
         public Text adLabelText;
         public Text aiDisclosureText;
         public Text whyThisAdText;
         public Text doNotSellText;
+        public Text reportText;
+        public Button adClickButton;
         public Button whyThisAdButton;
+        public Button doNotSellButton;
+        public Button reportButton;
         public Button closeButton;
         public string locale = "en";
+
+        public event Action<AdsosDecision> OnDoNotSell;
+        public event Action<AdsosDecision, string, string> OnReportFeedback;
+        public event Action<string> OnPassback;
+        public event Action OnClosed;
 
         private AdsosDecision _activeDecision;
         private Texture2D _loadedTexture;
         private bool _rendered;
+        private bool _passbackActive;
         private bool _foreground = true;
         private bool _focused = true;
+        private float _renderedAtRealtime;
+        private string _lastSiteId = "";
+        private string _lastZoneId = "";
+        private string _lastPublisherId = "";
         private Coroutine _loadRoutine;
         private Coroutine _viewRoutine;
 
         private void Awake()
         {
+            if (adClickButton != null)
+            {
+                adClickButton.onClick.AddListener(OnAdClicked);
+            }
             if (closeButton != null)
             {
                 closeButton.onClick.AddListener(OnCloseClicked);
@@ -41,6 +62,14 @@ namespace Adsos.Sdk
             if (whyThisAdButton != null)
             {
                 whyThisAdButton.onClick.AddListener(OnWhyThisAdClicked);
+            }
+            if (doNotSellButton != null)
+            {
+                doNotSellButton.onClick.AddListener(OnDoNotSellClicked);
+            }
+            if (reportButton != null)
+            {
+                reportButton.onClick.AddListener(() => OnReportClicked());
             }
         }
 
@@ -57,7 +86,11 @@ namespace Adsos.Sdk
         public void LoadBanner(string siteId, string zoneId, string publisherId, ConsentData consent)
         {
             if (client == null) return;
+            _lastSiteId = siteId ?? "";
+            _lastZoneId = zoneId ?? "";
+            _lastPublisherId = publisherId ?? "";
             _rendered = false;
+            _passbackActive = false;
             StopActiveRoutines();
             _loadRoutine = StartCoroutine(LoadCoroutine(siteId, zoneId, publisherId, consent));
         }
@@ -76,6 +109,22 @@ namespace Adsos.Sdk
             {
                 _activeDecision = null;
                 yield break;
+            }
+            if (filled.passback || !string.IsNullOrEmpty(filled.passbackHtml))
+            {
+                _activeDecision = null;
+                _passbackActive = true;
+                if (passbackText != null)
+                {
+                    passbackText.gameObject.SetActive(true);
+                    passbackText.text = filled.passbackHtml ?? "";
+                }
+                OnPassback?.Invoke(filled.passbackHtml ?? "");
+                yield break;
+            }
+            if (passbackText != null)
+            {
+                passbackText.gameObject.SetActive(false);
             }
             _activeDecision = filled;
             ApplyComplianceUI(filled);
@@ -107,6 +156,7 @@ namespace Adsos.Sdk
             }
 
             _rendered = true;
+            _renderedAtRealtime = Time.realtimeSinceStartup;
             yield return client.TrackImpression(filled, true);
             _viewRoutine = StartCoroutine(ObserveViewabilityCoroutine(filled));
         }
@@ -139,14 +189,38 @@ namespace Adsos.Sdk
                 whyThisAdText.gameObject.SetActive(showWhy);
                 whyThisAdText.text = showWhy ? AdsosCore.LocalizedComplianceLabel(locale, "why") : "";
             }
+            if (doNotSellButton != null)
+            {
+                doNotSellButton.gameObject.SetActive(comp != null && comp.do_not_sell_link);
+            }
             if (doNotSellText != null)
             {
-                doNotSellText.gameObject.SetActive(comp != null && comp.do_not_sell_link);
+                var showDns = comp != null && comp.do_not_sell_link;
+                doNotSellText.gameObject.SetActive(showDns);
+                doNotSellText.text = showDns ? AdsosCore.LocalizedComplianceLabel(locale, "dns") : "";
+            }
+            if (reportButton != null)
+            {
+                reportButton.gameObject.SetActive(true);
+            }
+            if (reportText != null)
+            {
+                reportText.gameObject.SetActive(true);
+                reportText.text = AdsosCore.LocalizedComplianceLabel(locale, "report");
             }
             if (closeButton != null)
             {
                 closeButton.gameObject.SetActive(comp != null && comp.one_click_close_required);
             }
+        }
+
+        public void OnAdClicked()
+        {
+            if (_passbackActive || _activeDecision == null || client == null) return;
+            long elapsedMs = _renderedAtRealtime > 0f ? (long)Mathf.Max(0f, (Time.realtimeSinceStartup - _renderedAtRealtime) * 1000f) : 0L;
+            int ratioBps = ComputeCurrentViewportRatioBps();
+            client.StartCoroutine(client.TrackClick(_activeDecision, elapsedMs, ratioBps));
+            client.OpenSafeLanding(_activeDecision);
         }
 
         public void OnWhyThisAdClicked()
@@ -160,15 +234,35 @@ namespace Adsos.Sdk
             }
         }
 
+        public void OnDoNotSellClicked()
+        {
+            if (_activeDecision != null)
+            {
+                OnDoNotSell?.Invoke(_activeDecision);
+            }
+        }
+
+        public void OnReportClicked(string reasonCode = "misleading", string action = "report")
+        {
+            if (_activeDecision == null || client == null) return;
+            var d = _activeDecision;
+            StopActiveRoutines();
+            client.StartCoroutine(client.ReportAdFeedback(d, reasonCode, action, "", _lastSiteId, _lastZoneId, _lastPublisherId));
+            OnReportFeedback?.Invoke(d, reasonCode, action);
+            _activeDecision = null;
+            gameObject.SetActive(false);
+        }
+
         public void OnCloseClicked()
         {
             StopActiveRoutines();
-            if (_activeDecision != null && !_rendered && client != null)
+            if (_activeDecision != null && !_rendered && !_passbackActive && client != null)
             {
                 client.StartCoroutine(client.ReleaseOnNoRender(_activeDecision, "user_closed"));
             }
             _activeDecision = null;
             gameObject.SetActive(false);
+            OnClosed?.Invoke();
         }
 
         private IEnumerator ObserveViewabilityCoroutine(AdsosDecision decision)
@@ -220,7 +314,7 @@ namespace Adsos.Sdk
         private void OnDestroy()
         {
             StopActiveRoutines();
-            if (_activeDecision != null && !_rendered && client != null)
+            if (_activeDecision != null && !_rendered && !_passbackActive && client != null)
             {
                 client.StartCoroutine(client.ReleaseOnNoRender(_activeDecision, "view_destroyed"));
             }

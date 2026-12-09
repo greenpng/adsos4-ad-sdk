@@ -96,6 +96,7 @@ void main() {
         expect(decision, isNotNull);
         expect(decision!['campaignId'], 'cmp_1');
         expect(mock.requests[0].path, '/v1/ad/request');
+        expect(mock.requests[0].body.containsKey('brand_id'), isFalse);
         expect((mock.requests[0].body['consent'] as Map)['gppSid'], '2,7');
         expect((mock.requests[0].body['consent'] as Map)['gpc'], true);
 
@@ -122,6 +123,13 @@ void main() {
         expect(relCode, 200);
         expect(mock.requests[3].path, '/v1/reservations/release');
         expect(mock.requests[3].body['reason'], 'asset_load_error');
+
+        final clickCode = await client.trackClick(decision, timeToClickMs: 310, visibleRatioBps: 8000);
+        expect(clickCode, 200);
+        final fbCode = await client.reportAdFeedback(decision: decision, reasonCode: 'misleading', action: 'report');
+        expect(fbCode, 200);
+        final cmpCode = await client.submitCmpReceipt(siteId: 'site_1', consentMode: 'tcf_v2', region: 'GDPR', gdprApplies: true);
+        expect(cmpCode, 200);
 
         final vast = client.buildVastUri(siteId: 'site_1', zoneId: 'zone_1', placement: 'rewarded');
         expect(vast.path, '/v1/vast');

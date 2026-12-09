@@ -9,8 +9,11 @@ import {
   computeRectVisibilityBps,
   parseTrackerProof,
   releaseOnNoRender,
+  reportAdFeedback,
   requestAd,
   resolveSafeLanding,
+  sanitizePassbackHtml,
+  submitCmpReceipt,
   trackClick,
   trackImpression,
   trackViewability,
@@ -89,6 +92,7 @@ test('React Native client requestAd, trackImpression/Viewability/Click, and rele
     });
     assert.equal(res.filled, true);
     assert.ok(res.decision);
+    assert.equal(seen[0].body.brand_id, undefined);
     assert.equal((seen[0].body.device as Record<string, unknown>).os, 'react-native');
     assert.equal((seen[0].body.consent as Record<string, unknown>).gppSid, '2,7');
     assert.equal((seen[0].body.consent as Record<string, unknown>).gpc, true);
@@ -113,6 +117,16 @@ test('React Native client requestAd, trackImpression/Viewability/Click, and rele
     assert.equal(await releaseOnNoRender(cfg, res.decision, 'asset_load_error'), 200);
     assert.equal(seen[4].path, '/v1/reservations/release');
     assert.equal(seen[4].body.reason, 'asset_load_error');
+
+    const fb = await reportAdFeedback(cfg, { decision: res.decision, reasonCode: 'misleading', action: 'report' });
+    assert.equal(fb.status, 200);
+    assert.equal(seen[5].path, '/v1/public/ad-feedback');
+
+    const cmp = await submitCmpReceipt(cfg, { siteId: 's1', consentMode: 'tcf_v2', region: 'GDPR', gdprApplies: true });
+    assert.equal(cmp.status, 200);
+    assert.equal(seen[6].path, '/v1/public/cmp/receipt');
+
+    assert.equal(sanitizePassbackHtml('<script>x()</script><div onclick="y()">pb</div>'), '<div>pb</div>');
 
     mode = 'nofill';
     const noFill = await requestAd(cfg, { siteId: 's1', zoneId: 'z1', device: { type: 'mobile' }, consent: { region: 'NONE' } });

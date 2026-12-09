@@ -11,5 +11,10 @@
   "why_this_ad": "この広告が表示される理由",
   "do_not_sell": "個人情報の販売を拒否",
   "ai_disclosure": "AI生成",
-  "save_settings": "設定を保存"
+  "save_settings": "設定を保存",
+  "report_ad": "広告を報告",
+  "mute_ad": "この広告を非表示",
+  "feedback_submitted": "ご報告ありがとうございます。広告を非表示にしました。",
+  "close_ad": "広告を閉じる",
+  "skip_ad": "広告をスキップ"
 }

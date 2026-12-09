@@ -1,7 +1,7 @@
 /* AdsOS 4.0 Universal 1-Line Drop-In Snippet — MIT License
  * Usage:
  *   <script async src="https://{display_origin}/sdk/adsos4-universal.js"
- *     data-brand="br_default" data-site="s1" data-zone="z1"
+ *     data-site="s1" data-zone="z1"
  *     data-cmp="auto" data-locale="auto"></script>
  */
 (function (root) {
@@ -88,15 +88,16 @@
 
       var promises = [];
       targets.forEach(function (t) {
-        promises.push(adsosApi.init({
+        var initCfg = {
           endpoint: origin,
-          brandId: t.brand,
           siteId: t.site,
           zoneId: t.zone,
           locale: t.locale,
           consent: consent,
           slot: t.el
-        }));
+        };
+        if (t.brand) initCfg.brandId = t.brand;
+        promises.push(adsosApi.init(initCfg));
       });
       return promises;
     }

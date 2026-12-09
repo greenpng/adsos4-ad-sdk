@@ -21,6 +21,7 @@
       throw new Error('unsupported VAST placement: ' + placement);
     }
     var q = new URLSearchParams();
+    if (params && params.brandId) q.set('brand_id', params.brandId);
     q.set('site', params.siteId || '');
     q.set('zone', params.zoneId || '');
     if (params.publisherId) q.set('pub', params.publisherId);
@@ -41,6 +42,7 @@
     var base = String(endpoint || '').replace(/\/$/, '');
     var p = params || {};
     var q = new URLSearchParams();
+    if (p && p.brandId) q.set('brand_id', p.brandId);
     q.set('site', p.siteId || '');
     q.set('zone', p.zoneId || '');
     if (p.publisherId) q.set('pub', p.publisherId);
@@ -114,17 +116,65 @@
     return out;
   }
 
+  function parseVastTimeSeconds(raw, totalDurationSec) {
+    var s = String(raw || '').trim();
+    if (!s) return null;
+    if (s.endsWith('%')) {
+      var pct = parseFloat(s.slice(0, -1));
+      if (!isNaN(pct) && pct >= 0 && totalDurationSec > 0) {
+        return Math.round(((pct / 100) * totalDurationSec) * 1000) / 1000;
+      }
+      return null;
+    }
+    if (/^\d+(?:\.\d+)?s$/i.test(s)) {
+      var secVal = parseFloat(s.slice(0, -1));
+      return isNaN(secVal) ? null : secVal;
+    }
+    if (/^\d+(?:\.\d+)?$/.test(s)) {
+      var numVal = parseFloat(s);
+      return isNaN(numVal) ? null : numVal;
+    }
+    var parts = s.split(':');
+    if (parts.length === 3) {
+      var hms = Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
+      return isNaN(hms) ? null : hms;
+    }
+    if (parts.length === 2) {
+      var ms = Number(parts[0]) * 60 + Number(parts[1]);
+      return isNaN(ms) ? null : ms;
+    }
+    return null;
+  }
+
+  function sanitizeVastHref(raw) {
+    var s = String(raw || '').trim();
+    if (!s || /[\u0000-\u001F\u007F]/.test(s)) return '';
+    if (s.charAt(0) === '/' && s.charAt(1) !== '/' && s.charAt(1) !== '\\') return s;
+    if (/^https?:\/\//i.test(s)) return s;
+    return '';
+  }
+
   function parseVastXml(xml) {
     var text = String(xml || '');
     var impressions = extractAllTags(text, 'Impression');
     var simidMatch = text.match(/<InteractiveCreativeFile\b[^>]*apiFramework="SIMID"[^>]*>([\s\S]*?)<\/InteractiveCreativeFile>/i);
+    var linearMatch = text.match(/<Linear\b([^>]*)>/i);
+    var skipAttrMatch = linearMatch ? (linearMatch[1] || '').match(/\bskipoffset\s*=\s*"([^"]+)"/i) : null;
+    var durationStr = extractTag(text, 'Duration');
+    var durationSec = parseVastTimeSeconds(durationStr, 0);
+    var skipRaw = skipAttrMatch ? decodeXmlEntities(skipAttrMatch[1]) : '';
+    var skipOffsetSec = skipRaw ? parseVastTimeSeconds(skipRaw, durationSec || 0) : null;
     return {
       isWrapper: /<Wrapper\b/i.test(text) && !/<InLine\b/i.test(text),
       wrapperUri: extractTag(text, 'VASTAdTagURI'),
       impression: impressions[0] || '',
       impressions: impressions,
       error: extractTag(text, 'Error'),
-      duration: extractTag(text, 'Duration'),
+      duration: durationStr,
+      durationSec: durationSec,
+      skipOffset: skipRaw,
+      skipOffsetSec: skipOffsetSec,
+      skippable: skipOffsetSec !== null && skipOffsetSec >= 0,
       mediaUrl: extractTag(text, 'MediaFile'),
       clickThrough: extractTag(text, 'ClickThrough'),
       tracking: extractTrackingUrls(text),
@@ -399,6 +449,25 @@
       }
     }
 
+    function skip() {
+      if (interrupted || fired.complete) return false;
+      interrupted = true;
+      fire('skip');
+      if (typeof options.onSkip === 'function') {
+        options.onSkip();
+      }
+      return true;
+    }
+
+    var ctrlHandle = null;
+    if (options.controlsContainer && typeof document !== 'undefined') {
+      ctrlHandle = attachVideoControls(options.controlsContainer, videoEl, parsedVast, Object.assign({}, options, {
+        onSkip: function () {
+          skip();
+        },
+      }));
+    }
+
     if (videoEl && typeof videoEl.addEventListener === 'function') {
       videoEl.addEventListener('play', onPlay);
       videoEl.addEventListener('timeupdate', onTimeUpdate);
@@ -407,9 +476,13 @@
     }
 
     return {
+      skip: skip,
       interrupt: interrupt,
       error: onError,
       disconnect: function () {
+        if (ctrlHandle && typeof ctrlHandle.disconnect === 'function') {
+          ctrlHandle.disconnect();
+        }
         if (videoEl && typeof videoEl.removeEventListener === 'function') {
           videoEl.removeEventListener('play', onPlay);
           videoEl.removeEventListener('timeupdate', onTimeUpdate);
@@ -420,11 +493,143 @@
     };
   }
 
+  function attachVideoControls(container, videoEl, parsedVast, opts) {
+    if (!container || typeof document === 'undefined' || typeof document.createElement !== 'function') {
+      return { disconnect: function () {} };
+    }
+    var options = opts || {};
+    var send = options.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    var skipSec = parsedVast && typeof parsedVast.skipOffsetSec === 'number' && parsedVast.skipOffsetSec >= 0
+      ? parsedVast.skipOffsetSec
+      : (typeof options.minSkipSec === 'number' ? options.minSkipSec : null);
+
+    var bar = document.createElement('div');
+    bar.setAttribute('data-adsos-vast-controls', '1');
+    bar.style.cssText = 'position:relative;z-index:2147483647;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;background:rgba(15,23,42,.82);color:#fff;font:12px/1.3 system-ui,sans-serif;';
+
+    var left = document.createElement('span');
+    left.style.cssText = 'display:inline-flex;align-items:center;gap:8px;';
+    var adLabel = document.createElement('span');
+    adLabel.textContent = (options.i18n && options.i18n.ad_label) || 'Ad';
+    left.appendChild(adLabel);
+
+    var safeWhy = sanitizeVastHref(options.whyThisAdUrl);
+    if (safeWhy) {
+      var why = document.createElement('a');
+      why.href = safeWhy;
+      why.target = '_blank';
+      why.rel = 'noopener noreferrer';
+      why.textContent = (options.i18n && options.i18n.why_this_ad) || 'Why this ad';
+      why.style.cssText = 'color:#93c5fd;text-decoration:underline;min-height:24px;display:inline-flex;align-items:center;';
+      left.appendChild(why);
+    }
+
+    var right = document.createElement('span');
+    right.style.cssText = 'display:inline-flex;align-items:center;gap:8px;';
+
+    var reportBtn = document.createElement('button');
+    reportBtn.type = 'button';
+    reportBtn.setAttribute('data-adsos-vast-feedback', '1');
+    reportBtn.textContent = (options.i18n && options.i18n.report_ad) || 'Report / Mute';
+    reportBtn.style.cssText = 'background:transparent;border:1px solid rgba(255,255,255,.35);color:#fff;border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px;min-height:24px;';
+    reportBtn.onclick = function () {
+      var ep = String(options.endpoint || '').replace(/\/$/, '');
+      var brandId = options.brandId || options.brand_id || '';
+      var payload = {
+        request_id: options.requestId || '',
+        campaign_id: options.campaignId || '',
+        creative_id: options.creativeId || '',
+        zone_id: options.zoneId || '',
+        site_id: options.siteId || '',
+        reason_code: 'repetitive',
+        action: 'mute',
+      };
+      if (brandId) payload.brand_id = brandId;
+      var headers = { 'Content-Type': 'application/json' };
+      if (brandId) headers['X-AdsOS-Brand-ID'] = brandId;
+      if (send && ep) {
+        try {
+          void send(ep + '/v1/public/ad-feedback', { method: 'POST', headers: headers, keepalive: true, body: JSON.stringify(payload) });
+        } catch (_) {}
+      }
+      if (videoEl && typeof videoEl.pause === 'function') videoEl.pause();
+      if (typeof options.onFeedback === 'function') options.onFeedback(payload);
+      container.innerHTML = '';
+      var badge = document.createElement('div');
+      badge.setAttribute('data-adsos-feedback-confirmed', '1');
+      badge.textContent = (options.i18n && options.i18n.feedback_submitted) || 'Feedback received. Ad hidden.';
+      container.appendChild(badge);
+    };
+    right.appendChild(reportBtn);
+
+    var skipBtn = null;
+    function updateSkipState() {
+      if (!skipBtn || skipSec === null) return;
+      var cur = videoEl && typeof videoEl.currentTime === 'number' ? videoEl.currentTime : 0;
+      var rem = Math.max(0, Math.ceil(skipSec - cur));
+      if (rem <= 0) {
+        skipBtn.disabled = false;
+        skipBtn.textContent = (options.i18n && options.i18n.skip_ad) || 'Skip Ad';
+      } else {
+        skipBtn.disabled = true;
+        skipBtn.textContent = ((options.i18n && options.i18n.skip_ad) || 'Skip Ad') + ' (' + rem + 's)';
+      }
+    }
+
+    if (skipSec !== null) {
+      skipBtn = document.createElement('button');
+      skipBtn.type = 'button';
+      skipBtn.setAttribute('data-adsos-vast-skip', '1');
+      skipBtn.style.cssText = 'background:#f8fafc;color:#0f172a;border:0;border-radius:4px;padding:2px 10px;cursor:pointer;font-weight:600;min-width:24px;min-height:24px;';
+      updateSkipState();
+      skipBtn.onclick = function () {
+        if (skipBtn.disabled) return;
+        if (send && parsedVast) {
+          var skipUrls = [];
+          if (parsedVast.wrapperTracking && Array.isArray(parsedVast.wrapperTracking.skip)) {
+            skipUrls = skipUrls.concat(parsedVast.wrapperTracking.skip);
+          }
+          if (parsedVast.tracking && parsedVast.tracking.skip) {
+            skipUrls.push(parsedVast.tracking.skip);
+          }
+          for (var i = 0; i < skipUrls.length; i++) {
+            void send(skipUrls[i], { method: 'GET', keepalive: true });
+          }
+        }
+        if (videoEl && typeof videoEl.pause === 'function') videoEl.pause();
+        if (typeof options.onSkip === 'function') options.onSkip();
+        container.innerHTML = '';
+        if (container.style) container.style.display = 'none';
+      };
+      right.appendChild(skipBtn);
+      if (videoEl && typeof videoEl.addEventListener === 'function') {
+        videoEl.addEventListener('timeupdate', updateSkipState);
+      }
+    }
+
+    bar.appendChild(left);
+    bar.appendChild(right);
+    container.appendChild(bar);
+
+    return {
+      bar: bar,
+      skipButton: skipBtn,
+      reportButton: reportBtn,
+      updateSkipState: updateSkipState,
+      disconnect: function () {
+        if (videoEl && typeof videoEl.removeEventListener === 'function') {
+          videoEl.removeEventListener('timeupdate', updateSkipState);
+        }
+      },
+    };
+  }
+
   return {
     PLACEMENTS: PLACEMENTS,
     MAX_WRAPPER_DEPTH: MAX_WRAPPER_DEPTH,
     buildVastUrl: buildVastUrl,
     buildVmapUrl: buildVmapUrl,
+    parseVastTimeSeconds: parseVastTimeSeconds,
     parseVastXml: parseVastXml,
     resolveVastXml: resolveVastXml,
     isAllowedVastWrapperUrl: isAllowedVastWrapperUrl,
@@ -432,5 +637,6 @@
     createVmapScheduler: createVmapScheduler,
     createSimidSession: createSimidSession,
     bindVideoPlayer: bindVideoPlayer,
+    attachVideoControls: attachVideoControls,
   };
 });

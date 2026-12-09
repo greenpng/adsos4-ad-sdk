@@ -26,11 +26,16 @@ namespace Adsos.Sdk
         public string billingModel;
         public string format;
         public string kind;
+        public int width;
+        public int height;
         public string html;
         public string imageUrl;
         public string videoUrl;
         public string landingUrl;
         public string deepLinkUrl;
+        public bool passback;
+        public string passbackHtml;
+        public string reason;
         public AdsosTrackers trackers;
         public ComplianceDecision compliance;
     }
@@ -39,17 +44,22 @@ namespace Adsos.Sdk
     internal sealed class AdsosDecisionWrapper
     {
         public bool ok;
+        public bool fill = true;
+        public bool passback;
+        public string passback_html;
+        public string reason;
         public AdsosDecision decision;
     }
 
     /// <summary>
     /// AdsOS 4.0 Unity runtime client wrapping AdsosCore over UnityWebRequest.
-    /// Targets /v1/ad/request, /v1/events/batch, /v1/vast, /v1/vast/event, and /v1/reservations/release.
+    /// Targets /v1/ad/request, /v1/events/batch, /v1/vast, /v1/vast/event,
+    /// /v1/reservations/release, /v1/public/ad-feedback, and /v1/public/cmp/receipt.
     /// </summary>
     public sealed class AdsosClient : MonoBehaviour
     {
         public string endpoint = "";
-        public string brandId = "br_default";
+        public string brandId = "";
         public int timeoutSeconds = 8;
 
         private bool _isForeground = true;
@@ -76,11 +86,12 @@ namespace Adsos.Sdk
             var baseUrl = (endpoint ?? "").TrimEnd('/');
             var requestId = AdsosCore.NewRequestId("unity");
             var attestationKind = AdsosCore.MapPlatformToAttestationKind(attestationPlatform);
+            var effectiveBrand = string.IsNullOrWhiteSpace(brandId) ? "" : brandId.Trim();
             var body = AdsosCore.BuildRequestBody(
                 requestId, siteId, zoneId, publisherId,
                 "mobile", Application.systemLanguage.ToString(),
                 Screen.width, Screen.height, geoCountry, consent, keywords, userKey,
-                brandId, attestationKind, attestationToken);
+                effectiveBrand, attestationKind, attestationToken);
 
             using (var req = new UnityWebRequest(baseUrl + AdsosCore.PathAdRequest, UnityWebRequest.kHttpVerbPOST))
             {
@@ -88,7 +99,10 @@ namespace Adsos.Sdk
                 req.downloadHandler = new DownloadHandlerBuffer();
                 req.SetRequestHeader("Content-Type", "application/json");
                 req.SetRequestHeader("Cache-Control", "no-store");
-                req.SetRequestHeader("X-AdsOS-Brand-ID", string.IsNullOrEmpty(brandId) ? "br_default" : brandId);
+                if (!string.IsNullOrEmpty(effectiveBrand))
+                {
+                    req.SetRequestHeader("X-AdsOS-Brand-ID", effectiveBrand);
+                }
                 req.timeout = timeoutSeconds > 0 ? timeoutSeconds : 8;
 
                 yield return req.SendWebRequest();
@@ -104,7 +118,27 @@ namespace Adsos.Sdk
                     yield break;
                 }
                 var wrapper = JsonUtility.FromJson<AdsosDecisionWrapper>(req.downloadHandler.text);
-                if (wrapper == null || wrapper.decision == null || wrapper.decision.trackers == null)
+                if (wrapper == null)
+                {
+                    onError?.Invoke("malformed_decision");
+                    yield break;
+                }
+                var isPassback = wrapper.passback ||
+                                 (wrapper.decision != null && (wrapper.decision.passback || !string.IsNullOrEmpty(wrapper.decision.passbackHtml))) ||
+                                 (!wrapper.fill && !string.IsNullOrEmpty(wrapper.passback_html));
+                if (isPassback)
+                {
+                    var pbHtml = !string.IsNullOrEmpty(wrapper.passback_html)
+                        ? wrapper.passback_html
+                        : (wrapper.decision?.passbackHtml ?? "");
+                    var pbDecision = wrapper.decision ?? new AdsosDecision();
+                    pbDecision.passback = true;
+                    pbDecision.passbackHtml = AdsosCore.SanitizePassbackHtml(pbHtml);
+                    if (string.IsNullOrEmpty(pbDecision.reason)) pbDecision.reason = wrapper.reason;
+                    onFilled?.Invoke(pbDecision);
+                    yield break;
+                }
+                if (wrapper.decision == null || wrapper.decision.trackers == null)
                 {
                     onError?.Invoke("malformed_decision");
                     yield break;
@@ -115,7 +149,7 @@ namespace Adsos.Sdk
 
         public IEnumerator TrackImpression(AdsosDecision decision, bool rendered = true)
         {
-            if (decision?.trackers == null) yield break;
+            if (decision == null || decision.passback || decision.trackers == null) yield break;
             var proof = AdsosCore.ParseProof(decision.trackers.impression);
             var body = AdsosCore.BuildImpressionBatchBody(proof, rendered);
             yield return PostJson(AdsosCore.PathEventsBatch, body);
@@ -123,15 +157,67 @@ namespace Adsos.Sdk
 
         public IEnumerator TrackViewability(AdsosDecision decision, int visibleRatioBps, long continuousVisibleMs)
         {
-            if (decision?.trackers == null) yield break;
+            if (decision == null || decision.passback || decision.trackers == null) yield break;
             var proof = AdsosCore.ParseProof(decision.trackers.viewability);
             var body = AdsosCore.BuildViewabilityBatchBody(proof, visibleRatioBps, continuousVisibleMs, _isForeground);
             yield return PostJson(AdsosCore.PathEventsBatch, body);
         }
 
+        public IEnumerator TrackClick(AdsosDecision decision, long timeToClickMs = 0, int visibleRatioBps = 10000)
+        {
+            if (decision == null || decision.passback || decision.trackers == null) yield break;
+            var proof = AdsosCore.ParseProof(decision.trackers.click);
+            var body = AdsosCore.BuildClickBatchBody(proof, timeToClickMs, visibleRatioBps, _isForeground);
+            yield return PostJson(AdsosCore.PathEventsBatch, body);
+        }
+
+        public IEnumerator ReportAdFeedback(
+            AdsosDecision decision,
+            string reasonCode = "misleading",
+            string action = "report",
+            string comment = "",
+            string siteId = "",
+            string zoneId = "",
+            string publisherId = "",
+            string userKey = "")
+        {
+            var body = AdsosCore.BuildAdFeedbackBody(
+                brandId,
+                decision?.requestId ?? "",
+                decision?.campaignId ?? "",
+                decision?.creativeId ?? "",
+                reasonCode,
+                action,
+                comment,
+                siteId,
+                zoneId,
+                publisherId,
+                userKey);
+            yield return PostJson(AdsosCore.PathAdFeedback, body);
+        }
+
+        public IEnumerator SubmitCmpReceipt(
+            string siteId,
+            string consentMode,
+            string region = "NONE",
+            bool gdprApplies = false,
+            string tcfString = "",
+            string usPrivacy = "",
+            string gppString = "",
+            string userKey = "",
+            string zoneId = "",
+            string cmpVendor = "",
+            string receiptId = "")
+        {
+            var body = AdsosCore.BuildCmpReceiptBody(
+                brandId, siteId, consentMode, region, gdprApplies,
+                tcfString, usPrivacy, gppString, userKey, zoneId, cmpVendor, receiptId);
+            yield return PostJson(AdsosCore.PathCmpReceipt, body);
+        }
+
         public IEnumerator ReleaseOnNoRender(AdsosDecision decision, string reason = "no_render")
         {
-            if (decision?.trackers == null) yield break;
+            if (decision == null || decision.passback || decision.trackers == null) yield break;
             var proof = AdsosCore.ParseProof(decision.trackers.impression);
             var body = AdsosCore.BuildReleaseBody(proof, reason);
             yield return PostJson(AdsosCore.PathReservationRelease, body);
@@ -139,7 +225,7 @@ namespace Adsos.Sdk
 
         public IEnumerator SendGameHeartbeat(AdsosDecision decision, int visibleRatioBps = 10000, long continuousVisibleMs = 1000)
         {
-            if (decision?.trackers == null) yield break;
+            if (decision == null || decision.passback || decision.trackers == null) yield break;
             var proof = AdsosCore.ParseProof(decision.trackers.viewability);
             var body = "{\"events\":[{\"request_id\":\"" + AdsosCore.JsonEscape(proof.rid) +
                        "\",\"event_type\":\"viewability\",\"exp\":\"" + AdsosCore.JsonEscape(proof.exp) +
@@ -158,7 +244,7 @@ namespace Adsos.Sdk
 
         public string BuildRewardedVastUrl(string siteId, string zoneId)
         {
-            return AdsosCore.BuildVastUrl(endpoint, siteId, zoneId, "rewarded");
+            return AdsosCore.BuildVastUrl(endpoint, siteId, zoneId, "rewarded", brandId);
         }
 
         public void OpenSafeLanding(AdsosDecision decision)
@@ -179,6 +265,10 @@ namespace Adsos.Sdk
                 req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(jsonBody));
                 req.downloadHandler = new DownloadHandlerBuffer();
                 req.SetRequestHeader("Content-Type", "application/json");
+                if (!string.IsNullOrWhiteSpace(brandId))
+                {
+                    req.SetRequestHeader("X-AdsOS-Brand-ID", brandId.Trim());
+                }
                 req.timeout = timeoutSeconds > 0 ? timeoutSeconds : 8;
                 yield return req.SendWebRequest();
             }

@@ -24,9 +24,11 @@ ___TEMPLATE_PARAMETERS___
 
 [
   {"type": "TEXT", "name": "displayOrigin", "displayName": "Display Origin (https://...)", "simpleValueType": true},
-  {"type": "TEXT", "name": "brandId", "displayName": "Brand ID", "simpleValueType": true, "defaultValue": "br_default"},
+  {"type": "TEXT", "name": "proxyOrigin", "displayName": "First-Party Proxy Base URL (optional)", "simpleValueType": true, "defaultValue": ""},
+  {"type": "TEXT", "name": "brandId", "displayName": "Brand ID (optional; leave empty for host routing)", "simpleValueType": true, "defaultValue": ""},
   {"type": "TEXT", "name": "siteId", "displayName": "Site ID", "simpleValueType": true},
   {"type": "TEXT", "name": "zoneId", "displayName": "Zone ID", "simpleValueType": true},
+  {"type": "CHECKBOX", "name": "reportEnabled", "checkboxText": "Enable Report / Mute Ad Control", "simpleValueType": true, "defaultValue": true},
   {"type": "SELECT", "name": "cmpMode", "displayName": "CMP Mode", "selectItems": [
     {"value": "auto", "displayValue": "Auto"},
     {"value": "modal", "displayValue": "Modal"},
@@ -45,17 +47,18 @@ const setInWindow = require('setInWindow');
 const callInWindow = require('callInWindow');
 const copyFromWindow = require('copyFromWindow');
 
-const origin = (data.displayOrigin || '').replace(/\/+$/, '');
+const origin = (data.proxyOrigin || data.displayOrigin || '').replace(/\/+$/, '');
 if (!origin) {
   data.gtmOnFailure();
   return;
 }
 
-const brandId = data.brandId || 'br_default';
+const brandId = data.brandId || '';
 const siteId = data.siteId || '';
 const zoneId = data.zoneId || '';
 const cmpMode = data.cmpMode || 'auto';
 const locale = data.locale || 'auto';
+const reportEnabled = data.reportEnabled !== false;
 
 const readConsentModeV2 = () => ({
   ad_storage: isConsentGranted('ad_storage') ? 'granted' : 'denied',
@@ -73,6 +76,7 @@ const buildTagConfig = () => ({
   zoneId: zoneId,
   cmp: cmpMode,
   locale: locale,
+  reportEnabled: reportEnabled,
   consentModeV2: consentModeV2,
   attributes: {
     'data-brand': brandId,
@@ -104,11 +108,11 @@ addConsentListener('analytics_storage', syncConsentUpdate);
 const scriptUrl =
   origin +
   '/sdk/adsos4-universal.js' +
-  '?brand=' + encodeUriComponent(brandId) +
-  '&site=' + encodeUriComponent(siteId) +
+  '?site=' + encodeUriComponent(siteId) +
   '&zone=' + encodeUriComponent(zoneId) +
   '&cmp=' + encodeUriComponent(cmpMode) +
-  '&locale=' + encodeUriComponent(locale);
+  '&locale=' + encodeUriComponent(locale) +
+  (brandId ? '&brand=' + encodeUriComponent(brandId) : '');
 
 injectScript(
   scriptUrl,
@@ -129,6 +133,7 @@ injectScript(
         zoneId: zoneId,
         cmp: cmpMode,
         locale: locale,
+        reportEnabled: reportEnabled,
         consentModeV2: consentModeV2
       });
     }

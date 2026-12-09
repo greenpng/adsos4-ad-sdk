@@ -13,41 +13,109 @@ use Symfony\Component\HttpFoundation\Response;
 class Adsos4ProxyController extends ControllerBase {
   public const LICENSE = 'MIT';
 
+  private const ALLOWED_PATHS = [
+    '/v1/ad/request' => 'application/json',
+    '/v1/ad/url' => 'application/json',
+    '/v1/bid' => 'application/json',
+    '/v1/events' => 'application/json',
+    '/v1/events/batch' => 'application/json',
+    '/v1/imp' => 'application/json',
+    '/v1/view' => 'application/json',
+    '/v1/click' => 'application/json',
+    '/v1/track/click' => 'application/json',
+    '/v1/sdk/config' => 'application/json',
+    '/sdk/adsos.js' => 'application/javascript; charset=utf-8',
+    '/sdk/adsos-vast.js' => 'application/javascript; charset=utf-8',
+    '/sdk/adsos4-universal.js' => 'application/javascript; charset=utf-8',
+    '/sdk/adsos-rt.js' => 'application/javascript; charset=utf-8',
+    '/sdk/adsos-cmp.js' => 'application/javascript; charset=utf-8',
+    '/sdk/adsos-verify-wrapper.js' => 'application/javascript; charset=utf-8',
+    '/v1/vast' => 'application/xml; charset=utf-8',
+    '/v1/ad/vast' => 'application/xml; charset=utf-8',
+    '/v1/reservations/release' => 'application/json',
+    '/v1/verification/events' => 'application/json',
+    '/v1/spc' => 'application/json',
+    '/v1/why-this-ad' => 'text/html; charset=utf-8',
+    '/v1/public/ad-feedback' => 'application/json',
+    '/v1/public/cmp/receipt' => 'application/json',
+  ];
+
   public function proxy(Request $request, string $path): Response {
-    $cfg = $this->config('adsos4_publisher.settings');
-    $origin = rtrim((string) $cfg->get('display_origin'), '/');
-    $brandId = (string) ($cfg->get('brand_id') ?: 'br_default');
-    $antiAdblock = $cfg->get('anti_adblock_proxy') !== NULL ? (bool) $cfg->get('anti_adblock_proxy') : TRUE;
-    $norm = '/' . ltrim($path, '/');
-    $allowed = ['/sdk/adsos.js', '/sdk/adsos-rt.js', '/sdk/adsos-cmp.js', '/sdk/adsos4-universal.js', '/v1/ad/request', '/v1/events/batch'];
-    if (!$antiAdblock || $origin === '' || !\in_array($norm, $allowed, TRUE)) {
+    $cfg = \adsos4_publisher_get_settings();
+    $origin = $cfg['display_origin'];
+    $brandId = trim($cfg['brand_id']);
+    $antiAdblock = (bool) $cfg['anti_adblock_proxy'];
+    $method = strtoupper($request->getMethod());
+    if (!\in_array($method, ['GET', 'POST', 'OPTIONS'], TRUE)) {
+      return new Response('{"ok":false,"error":"method_not_allowed"}', 405, ['Content-Type' => 'application/json']);
+    }
+    if (\str_contains($path, '..')) {
       return new Response('{"ok":false,"error":"forbidden_proxy_path"}', 403, ['Content-Type' => 'application/json']);
     }
+    $norm = '/' . ltrim($path, '/');
+    if (!$antiAdblock || $origin === '' || !isset(self::ALLOWED_PATHS[$norm])) {
+      return new Response('{"ok":false,"error":"forbidden_proxy_path"}', 403, ['Content-Type' => 'application/json']);
+    }
+    if ($method === 'OPTIONS') {
+      return new Response('', 204);
+    }
+    $query = (string) ($request->getQueryString() ?? '');
+    $requestUri = $norm . ($query !== '' ? '?' . $query : '');
+    $fwdFor = trim((string) ($request->server->get('REMOTE_ADDR') ?? $request->getClientIp() ?? ''));
+    $fwdUA = substr(trim((string) $request->headers->get('User-Agent', '')), 0, 512);
+    $siteId = trim($cfg['site_id']);
+    $ts = (string) time();
+    $headers = [
+      'Accept' => '*/*',
+      'X-AdsOS-Proxy-Site-ID' => $siteId,
+      'X-AdsOS-Proxy-Timestamp' => $ts,
+    ];
+    if ($method === 'POST') {
+      $headers['Content-Type'] = 'application/json';
+      $headers['Accept'] = 'application/json';
+    }
+    if ($brandId !== '') {
+      $headers['X-AdsOS-Brand-ID'] = $brandId;
+    }
+    if ($fwdFor !== '') {
+      $headers['X-AdsOS-Forwarded-For'] = $fwdFor;
+    }
+    if ($fwdUA !== '') {
+      $headers['X-AdsOS-Forwarded-UA'] = $fwdUA;
+      $headers['User-Agent'] = $fwdUA;
+    }
+    $secret = trim($cfg['proxy_secret']);
+    if ($secret !== '' && $fwdFor !== '') {
+      $canonical = $ts . "\n" . $siteId . "\n" . $fwdFor . "\n" . $fwdUA . "\n" . $method . "\n" . $requestUri;
+      $headers['X-AdsOS-Proxy-Signature'] = hash_hmac('sha256', $canonical, $secret);
+    }
+
     $client = \Drupal::httpClient();
-    $resp = $client->request($request->getMethod(), $origin . $norm, [
+    $resp = $client->request($method, $origin . $requestUri, [
       'verify' => TRUE,
       'timeout' => 5.0,
-      'headers' => [
-        'Content-Type' => 'application/json',
-        'X-AdsOS-Brand-ID' => $brandId,
-      ],
-      'body' => (string) $request->getContent(),
+      'headers' => $headers,
+      'body' => $method === 'POST' ? (string) $request->getContent() : NULL,
     ]);
-    return new Response((string) $resp->getBody(), $resp->getStatusCode());
+    $ct = $resp->getHeaderLine('Content-Type') ?: self::ALLOWED_PATHS[$norm];
+    return new Response((string) $resp->getBody(), $resp->getStatusCode(), ['Content-Type' => $ct]);
   }
 
   public function adsTxt(): Response {
-    $cfg = $this->config('adsos4_publisher.settings');
-    $pubApi = rtrim((string) ($cfg->get('publisher_api_origin') ?: $cfg->get('display_origin')), '/');
-    $siteId = (string) $cfg->get('site_id');
-    $brandId = (string) ($cfg->get('brand_id') ?: 'br_default');
+    $cfg = \adsos4_publisher_get_settings();
+    $pubApi = $cfg['publisher_api_origin'] !== '' ? $cfg['publisher_api_origin'] : $cfg['display_origin'];
+    $siteId = $cfg['site_id'];
     if ($pubApi === '' || $siteId === '') {
       return new Response('', 200, ['Content-Type' => 'text/plain; charset=utf-8']);
+    }
+    $headers = ['Accept' => 'text/plain'];
+    if ($cfg['brand_id'] !== '') {
+      $headers['X-AdsOS-Brand-ID'] = $cfg['brand_id'];
     }
     $resp = \Drupal::httpClient()->request('GET', $pubApi . '/v1/sites/' . rawurlencode($siteId) . '/ads-txt', [
       'verify' => TRUE,
       'timeout' => 5.0,
-      'headers' => ['Accept' => 'text/plain', 'X-AdsOS-Brand-ID' => $brandId],
+      'headers' => $headers,
     ]);
     return new Response((string) $resp->getBody(), $resp->getStatusCode(), ['Content-Type' => 'text/plain; charset=utf-8']);
   }

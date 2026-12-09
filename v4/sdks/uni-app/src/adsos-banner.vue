@@ -1,6 +1,9 @@
 <template>
+  <view v-if="passbackHtml && !closed" class="adsos-banner adsos-passback" :style="{ width: width + 'px', height: height + 'px' }">
+    <rich-text :nodes="passbackHtml" />
+  </view>
   <view
-    v-if="decision && !closed"
+    v-else-if="decision && !closed"
     class="adsos-banner"
     :style="{ width: width + 'px', height: height + 'px' }"
     @tap="handleClick"
@@ -22,7 +25,12 @@
       <text
         v-if="decision.compliance.do_not_sell_link"
         class="adsos-dns-link"
+        @tap.stop="handleDoNotSell"
       >{{ localizedLabels.doNotSell }}</text>
+      <text
+        class="adsos-report-link"
+        @tap.stop="handleReportMute"
+      >{{ localizedLabels.reportOrMute }}</text>
       <text
         v-if="decision.compliance.one_click_close_required"
         class="adsos-close-btn"
@@ -45,8 +53,10 @@
 </template>
 
 <script>
-// AdsOS 4.0 uni-app banner component targeting /v1/ad/request, /v1/events/batch, /v1/vast, /v1/reservations/release.
-// Gates impression emission strictly on @load (releasing holds on @error), uses uni.createIntersectionObserver
+// AdsOS 4.0 uni-app banner component targeting /v1/ad/request, /v1/events/batch,
+// /v1/vast, /v1/reservations/release, /v1/public/ad-feedback, /v1/public/cmp/receipt.
+// Gates impression emission strictly on @load (releasing holds on @error), renders
+// sanitized passback HTML with zero billing beacons, uses uni.createIntersectionObserver
 // for real viewport visibility ratios, and tracks uni.onAppShow/onAppHide foreground state.
 const adsos = require('./adsos.js');
 
@@ -54,7 +64,7 @@ export default {
   name: 'AdsosBanner',
   props: {
     endpoint: { type: String, required: true },
-    brandId: { type: String, default: 'br_default' },
+    brandId: { type: String, default: '' },
     siteId: { type: String, required: true },
     zoneId: { type: String, required: true },
     publisherId: { type: String, default: '' },
@@ -67,6 +77,7 @@ export default {
   data() {
     return {
       decision: null,
+      passbackHtml: '',
       closed: false,
       rendered: false,
       renderFailed: false,
@@ -82,7 +93,10 @@ export default {
   computed: {
     localizedLabels() {
       const packs = adsos.COMPLIANCE_I18N_LABELS || {};
-      return packs[this.locale] || packs.en || { adLabel: 'Sponsored', whyThisAd: 'Why this ad', doNotSell: 'Do Not Sell My Info', aiLabel: 'AI-generated' };
+      return packs[this.locale] || packs.en || {
+        adLabel: 'Sponsored', whyThisAd: 'Why this ad', doNotSell: 'Do Not Sell My Info',
+        aiLabel: 'AI-generated', reportOrMute: 'Report / Mute', closeAd: 'Close',
+      };
     },
   },
   mounted() {
@@ -111,16 +125,18 @@ export default {
       this.continuousStart = 0;
     },
     buildConfig() {
-      const brandId = this.brandId || 'br_default';
+      const brandId = (this.brandId || '').trim();
       return {
         endpoint: this.endpoint,
         brandId,
         request(opts) {
           return new Promise((resolve, reject) => {
+            const hdr = Object.assign({ 'Content-Type': 'application/json' }, opts.header || {});
+            if (brandId && !hdr['X-AdsOS-Brand-ID']) hdr['X-AdsOS-Brand-ID'] = brandId;
             uni.request({
               url: opts.url,
               method: opts.method || 'POST',
-              header: Object.assign({ 'Content-Type': 'application/json', 'X-AdsOS-Brand-ID': brandId }, opts.header || {}),
+              header: hdr,
               data: opts.body,
               success(res) {
                 resolve({ status: res.statusCode, body: res.data });
@@ -134,6 +150,7 @@ export default {
     async loadAd() {
       const cfg = this.buildConfig();
       this.closed = false;
+      this.passbackHtml = '';
       this.rendered = false;
       this.renderFailed = false;
       this.anchored = false;
@@ -154,6 +171,12 @@ export default {
           },
           consent: this.consent,
         });
+        if (res.passback) {
+          this.decision = null;
+          this.passbackHtml = res.passbackHtml || '';
+          this.$emit('passback', this.passbackHtml);
+          return;
+        }
         if (!res.filled || !res.decision) {
           this.decision = null;
           this.$emit('no-fill');
@@ -176,15 +199,34 @@ export default {
         this.$emit('why-this-ad', url);
       }
     },
+    handleDoNotSell() {
+      if (this.decision) {
+        this.$emit('do-not-sell', this.decision);
+      }
+    },
+    async handleReportMute(reasonCode = 'misleading', action = 'report') {
+      if (!this.decision) return;
+      const d = this.decision;
+      this.closed = true;
+      await adsos.reportAdFeedback(this.buildConfig(), {
+        decision: d,
+        siteId: this.siteId,
+        zoneId: this.zoneId,
+        publisherId: this.publisherId,
+        reasonCode,
+        action,
+      });
+      this.$emit('report-feedback', { decision: d, reasonCode, action });
+    },
     handleClose() {
       this.closed = true;
-      if (this.decision && !this.rendered && !this.renderFailed) {
+      if (this.decision && !this.rendered && !this.renderFailed && !this.passbackHtml) {
         void adsos.releaseOnNoRender(this.buildConfig(), this.decision, 'user_closed');
       }
       this.$emit('close');
     },
     onImageLoad() {
-      if (!this.decision || this.rendered || this.renderFailed) return;
+      if (!this.decision || this.rendered || this.renderFailed || this.passbackHtml) return;
       this.rendered = true;
       this.visibleAt = Date.now();
       const cfg = this.buildConfig();
@@ -192,7 +234,7 @@ export default {
       this.startIntersectionObserver(cfg, this.decision);
     },
     onImageError() {
-      if (!this.decision || this.renderFailed || this.rendered) return;
+      if (!this.decision || this.renderFailed || this.rendered || this.passbackHtml) return;
       this.renderFailed = true;
       void adsos.releaseOnNoRender(this.buildConfig(), this.decision, 'asset_load_error');
       this.$emit('error', new Error('asset_load_error'));
@@ -211,7 +253,7 @@ export default {
       }
       if (this.viewTimer) clearInterval(this.viewTimer);
       this.viewTimer = setInterval(() => {
-        if (!this.decision || this.decision !== decision || this.renderFailed) {
+        if (!this.decision || this.decision !== decision || this.renderFailed || this.passbackHtml) {
           clearInterval(this.viewTimer);
           this.viewTimer = null;
           return;
@@ -241,7 +283,7 @@ export default {
       }, 100);
     },
     handleClick() {
-      if (!this.decision) return;
+      if (!this.decision || this.passbackHtml) return;
       const cfg = this.buildConfig();
       const elapsed = this.visibleAt > 0 ? Math.max(0, Date.now() - this.visibleAt) : undefined;
       void adsos.trackClick(cfg, this.decision, {
@@ -267,7 +309,7 @@ export default {
         if (typeof uni.offAppShow === 'function') uni.offAppShow(this.onAppShowHandler);
         if (typeof uni.offAppHide === 'function') uni.offAppHide(this.onAppHideHandler);
       }
-      if (this.decision && !this.rendered && !this.renderFailed) {
+      if (this.decision && !this.rendered && !this.renderFailed && !this.passbackHtml) {
         void adsos.releaseOnNoRender(this.buildConfig(), this.decision, 'component_destroyed');
       }
     },

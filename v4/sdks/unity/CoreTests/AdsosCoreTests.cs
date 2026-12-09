@@ -49,6 +49,7 @@ namespace Adsos.Sdk.Core.Tests
             using var doc = JsonDocument.Parse(reqJson);
             var root = doc.RootElement;
             Assert.Equal("unity_1_abcd", root.GetProperty("requestId").GetString());
+            Assert.False(root.TryGetProperty("brand_id", out _));
             Assert.Equal("site_1", root.GetProperty("siteId").GetString());
             Assert.Equal("zone_1", root.GetProperty("zoneId").GetString());
             Assert.Equal("pub_1", root.GetProperty("publisherId").GetString());
@@ -104,6 +105,21 @@ namespace Adsos.Sdk.Core.Tests
             using var relDoc = JsonDocument.Parse(AdsosCore.BuildReleaseBody(proof, "asset_load_error"));
             Assert.Equal("r1", relDoc.RootElement.GetProperty("request_id").GetString());
             Assert.Equal("asset_load_error", relDoc.RootElement.GetProperty("reason").GetString());
+
+            using var clkDoc = JsonDocument.Parse(AdsosCore.BuildClickBatchBody(proof, 420, 8000, true));
+            var clkEv = clkDoc.RootElement.GetProperty("events")[0];
+            Assert.Equal("click", clkEv.GetProperty("event_type").GetString());
+            Assert.Equal(420, clkEv.GetProperty("time_to_click_ms").GetInt64());
+
+            using var fbDoc = JsonDocument.Parse(AdsosCore.BuildAdFeedbackBody("", "r1", "c1", "cr1", "misleading", "report"));
+            Assert.False(fbDoc.RootElement.TryGetProperty("brand_id", out _));
+            Assert.Equal("misleading", fbDoc.RootElement.GetProperty("reason_code").GetString());
+
+            using var cmpDoc = JsonDocument.Parse(AdsosCore.BuildCmpReceiptBody("br_1", "s1", "tcf_v2", "GDPR", true));
+            Assert.Equal("br_1", cmpDoc.RootElement.GetProperty("brand_id").GetString());
+            Assert.True(cmpDoc.RootElement.GetProperty("gdpr_applies").GetBoolean());
+
+            Assert.Equal("<div>ok</div>", AdsosCore.SanitizePassbackHtml("<script>alert(1)</script><div onclick=\"evil()\">ok</div>"));
         }
 
         [Fact]

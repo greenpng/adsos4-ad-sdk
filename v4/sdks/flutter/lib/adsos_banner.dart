@@ -4,10 +4,12 @@ import 'package:flutter/widgets.dart';
 import 'adsos.dart';
 
 /// AdsOS 4.0 Flutter lifecycle-aware banner widget.
-/// Requests ads via /v1/ad/request, gates impression emission strictly on real
+/// Requests ads via /v1/ad/request, renders sanitized passback HTML with zero billing
+/// beacons when passback == true, gates impression emission strictly on real
 /// ImageStream / RenderBox load completion (releasing unrendered holds on load error
 /// via /v1/reservations/release), measures real RenderBox viewport intersection
-/// across foreground frames, and enforces fail-closed click landing URLs.
+/// across foreground frames, tracks clicks + safe landing URLs, and exposes
+/// Ad / Why this ad / Do Not Sell / Report-Mute / Close controls.
 class AdsosBanner extends StatefulWidget {
   final AdsosClient client;
   final String siteId;
@@ -23,6 +25,9 @@ class AdsosBanner extends StatefulWidget {
   final double height;
   final void Function(Uri target)? onOpenLanding;
   final void Function(Uri target)? onWhyThisAd;
+  final void Function(Map<String, dynamic> decision)? onDoNotSell;
+  final void Function(Map<String, dynamic> decision, String reasonCode, String action)? onReportFeedback;
+  final void Function(String passbackHtml)? onPassback;
   final VoidCallback? onClose;
   final void Function(Map<String, dynamic> decision)? onFilled;
   final VoidCallback? onNoFill;
@@ -44,6 +49,9 @@ class AdsosBanner extends StatefulWidget {
     this.height = 50,
     this.onOpenLanding,
     this.onWhyThisAd,
+    this.onDoNotSell,
+    this.onReportFeedback,
+    this.onPassback,
     this.onClose,
     this.onFilled,
     this.onNoFill,
@@ -56,11 +64,13 @@ class AdsosBanner extends StatefulWidget {
 
 class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
   Map<String, dynamic>? _decision;
+  String? _passbackHtml;
   bool _closed = false;
   bool _rendered = false;
   bool _renderFailed = false;
   bool _anchored = false;
   int _continuousVisibleMs = 0;
+  DateTime? _renderedAt;
   DateTime? _lastTickAt;
   Timer? _viewTimer;
   ImageStream? _imageStream;
@@ -78,7 +88,7 @@ class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       widget.client.onForeground();
       _lastTickAt = DateTime.now();
-      if (_rendered && !_renderFailed && _decision != null && _viewTimer == null) {
+      if (_rendered && !_renderFailed && _passbackHtml == null && _decision != null && _viewTimer == null) {
         _startViewabilityObserver(_decision!);
       }
     } else if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
@@ -93,8 +103,10 @@ class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
     _closed = false;
     _rendered = false;
     _renderFailed = false;
+    _passbackHtml = null;
     _anchored = false;
     _continuousVisibleMs = 0;
+    _renderedAt = null;
     _clearImageListener();
     try {
       final decision = await widget.client.requestAd(
@@ -111,13 +123,22 @@ class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
         keywords: widget.keywords,
       );
       if (!mounted) {
-        if (decision != null) {
+        if (decision != null && decision['passback'] != true) {
           unawaited(widget.client.releaseOnNoRender(decision, reason: 'widget_unmounted'));
         }
         return;
       }
       if (decision == null) {
         widget.onNoFill?.call();
+        return;
+      }
+      if (decision['passback'] == true) {
+        final pb = (decision['passback_html'] as String? ?? '');
+        setState(() {
+          _decision = null;
+          _passbackHtml = pb;
+        });
+        widget.onPassback?.call(pb);
         return;
       }
       setState(() {
@@ -172,16 +193,17 @@ class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
   }
 
   void _onAssetRendered(Map<String, dynamic> decision) {
-    if (_rendered || _renderFailed) return;
+    if (_rendered || _renderFailed || _passbackHtml != null) return;
     setState(() {
       _rendered = true;
+      _renderedAt = DateTime.now();
     });
     unawaited(widget.client.trackImpression(decision, rendered: true));
     _startViewabilityObserver(decision);
   }
 
   void _onAssetFailed(Map<String, dynamic> decision, String reason) {
-    if (_renderFailed || _rendered) return;
+    if (_renderFailed || _rendered || _passbackHtml != null) return;
     _renderFailed = true;
     _viewTimer?.cancel();
     _viewTimer = null;
@@ -212,7 +234,7 @@ class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
     _viewTimer?.cancel();
     _lastTickAt = DateTime.now();
     _viewTimer = Timer.periodic(const Duration(milliseconds: 100), (Timer timer) {
-      if (!mounted || _decision != decision || _renderFailed) {
+      if (!mounted || _decision != decision || _renderFailed || _passbackHtml != null) {
         timer.cancel();
         return;
       }
@@ -242,7 +264,15 @@ class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
 
   void _handleTap() {
     final decision = _decision;
-    if (decision == null) return;
+    if (decision == null || _passbackHtml != null) return;
+    final elapsed = _renderedAt != null ? math.max(0, DateTime.now().difference(_renderedAt!).inMilliseconds) : 0;
+    final ratio = _computeVisibleRatioBps();
+    unawaited(widget.client.trackClick(
+      decision,
+      timeToClickMs: elapsed,
+      visibleRatioBps: ratio,
+      pageVisible: widget.client.isForeground,
+    ));
     final target = widget.client.resolveSafeLanding(decision);
     if (target != null) {
       widget.onOpenLanding?.call(target);
@@ -260,11 +290,37 @@ class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
     }
   }
 
+  void _handleDoNotSell() {
+    final decision = _decision;
+    if (decision != null) {
+      widget.onDoNotSell?.call(decision);
+    }
+  }
+
+  void _handleReportMute({String reasonCode = 'misleading', String action = 'report'}) {
+    final decision = _decision;
+    if (decision == null) return;
+    setState(() {
+      _closed = true;
+    });
+    _viewTimer?.cancel();
+    _viewTimer = null;
+    unawaited(widget.client.reportAdFeedback(
+      decision: decision,
+      reasonCode: reasonCode,
+      action: action,
+      siteId: widget.siteId,
+      zoneId: widget.zoneId,
+      publisherId: widget.publisherId ?? '',
+    ));
+    widget.onReportFeedback?.call(decision, reasonCode, action);
+  }
+
   void _handleClose() {
     setState(() {
       _closed = true;
     });
-    if (_decision != null && !_rendered && !_renderFailed) {
+    if (_decision != null && !_rendered && !_renderFailed && _passbackHtml == null) {
       unawaited(widget.client.releaseOnNoRender(_decision!, reason: 'user_closed'));
     }
     widget.onClose?.call();
@@ -275,7 +331,7 @@ class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _viewTimer?.cancel();
     _clearImageListener();
-    if (_decision != null && !_rendered) {
+    if (_decision != null && !_rendered && _passbackHtml == null) {
       unawaited(widget.client.releaseOnNoRender(_decision!, reason: 'widget_disposed'));
     }
     super.dispose();
@@ -283,8 +339,18 @@ class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    if (_closed) {
+      return SizedBox(width: widget.width, height: widget.height);
+    }
+    if (_passbackHtml != null) {
+      return SizedBox(
+        width: widget.width,
+        height: widget.height,
+        child: Center(child: Text(_passbackHtml!, maxLines: 3)),
+      );
+    }
     final decision = _decision;
-    if (decision == null || _closed) {
+    if (decision == null) {
       return SizedBox(width: widget.width, height: widget.height);
     }
     final imageUrl = decision['imageUrl'] as String?;
@@ -312,7 +378,7 @@ class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
                   : Center(child: Text(title.isNotEmpty ? title : 'Sponsored')),
             ),
           ),
-          if (showAdLabel || showAi || showWhy || showDns || showClose)
+          if (comp != null)
             Positioned(
               top: 2,
               right: 2,
@@ -349,11 +415,22 @@ class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
                     ],
                     if (showDns) ...[
                       const SizedBox(width: 6),
-                      Text(
-                        i18n['doNotSell'] ?? 'Do Not Sell My Info',
-                        style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 10),
+                      GestureDetector(
+                        onTap: _handleDoNotSell,
+                        child: Text(
+                          i18n['doNotSell'] ?? 'Do Not Sell My Info',
+                          style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 10),
+                        ),
                       ),
                     ],
+                    const SizedBox(width: 6),
+                    GestureDetector(
+                      onTap: _handleReportMute,
+                      child: Text(
+                        i18n['reportOrMute'] ?? 'Report / Mute',
+                        style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 10),
+                      ),
+                    ),
                     if (showClose) ...[
                       const SizedBox(width: 6),
                       GestureDetector(

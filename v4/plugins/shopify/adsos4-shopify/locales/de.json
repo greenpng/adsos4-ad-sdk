@@ -11,5 +11,10 @@
   "why_this_ad": "Warum diese Anzeige",
   "do_not_sell": "Meine Daten nicht verkaufen",
   "ai_disclosure": "KI-generiert",
-  "save_settings": "Einstellungen speichern"
+  "save_settings": "Einstellungen speichern",
+  "report_ad": "Anzeige melden",
+  "mute_ad": "Anzeige stummschalten",
+  "feedback_submitted": "Feedback erhalten. Anzeige ausgeblendet.",
+  "close_ad": "Anzeige schließen",
+  "skip_ad": "Anzeige überspringen"
 }

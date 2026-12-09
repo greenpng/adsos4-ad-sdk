@@ -16,7 +16,7 @@ test('uni-app SDK HTTP round-trip: requestAd, trackImpression, trackViewability,
     req.on('data', (c) => { raw += c; });
     req.on('end', () => {
       const body = raw ? JSON.parse(raw) : {};
-      seen.push({ method: req.method, path: req.url, body });
+      seen.push({ method: req.method, path: req.url, headers: req.headers, body });
       if (req.url === '/v1/ad/request') {
         if (mode === 'nofill') {
           res.writeHead(204);
@@ -55,10 +55,10 @@ test('uni-app SDK HTTP round-trip: requestAd, trackImpression, trackViewability,
     const cfg = {
       endpoint: `http://127.0.0.1:${port}`,
       now: () => 1700000000000,
-      request: async ({ url, method, body }) => {
+      request: async ({ url, method, header, body }) => {
         const resp = await fetch(url, {
           method,
-          headers: { 'Content-Type': 'application/json' },
+          headers: Object.assign({ 'Content-Type': 'application/json' }, header || {}),
           body: JSON.stringify(body),
         });
         const text = await resp.text();
@@ -72,6 +72,8 @@ test('uni-app SDK HTTP round-trip: requestAd, trackImpression, trackViewability,
       consent: { region: 'GPP', gpp: 'DBABLA', gppSid: [2, 7], gpc: true, purposeConsents: ['1', '2'] },
     });
     assert.equal(res.filled, true);
+    assert.equal(seen[0].body.brand_id, undefined);
+    assert.equal(seen[0].headers['x-adsos-brand-id'], undefined);
     assert.equal(seen[0].body.device.os, 'uni-app');
     assert.equal(seen[0].body.consent.gppSid, '2,7');
     assert.equal(seen[0].body.consent.gpc, true);
@@ -96,6 +98,14 @@ test('uni-app SDK HTTP round-trip: requestAd, trackImpression, trackViewability,
     assert.equal(relResp.status, 200);
     assert.equal(seen[4].path, '/v1/reservations/release');
     assert.equal(seen[4].body.reason, 'asset_load_error');
+
+    const fbResp = await adsos.reportAdFeedback(cfg, { decision: res.decision, reasonCode: 'misleading', action: 'report' });
+    assert.equal(fbResp.status, 200);
+    assert.equal(seen[5].path, '/v1/public/ad-feedback');
+
+    const cmpResp = await adsos.submitCmpReceipt(cfg, { siteId: 's1', consentMode: 'tcf_v2', region: 'GDPR', gdprApplies: true });
+    assert.equal(cmpResp.status, 200);
+    assert.equal(seen[6].path, '/v1/public/cmp/receipt');
 
     mode = 'nofill';
     const noFill = await adsos.requestAd(cfg, { siteId: 's1', zoneId: 'z1' });

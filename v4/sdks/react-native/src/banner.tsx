@@ -7,6 +7,7 @@ import {
   computeRectVisibilityBps,
   Decision,
   releaseOnNoRender,
+  reportAdFeedback,
   requestAd,
   resolveSafeLanding,
   trackClick,
@@ -21,10 +22,13 @@ export interface AdsosBannerProps {
   width?: number;
   height?: number;
   onFilled?: (decision: Decision) => void;
+  onPassback?: (passbackHtml: string) => void;
   onNoFill?: () => void;
   onError?: (err: unknown) => void;
   onOpenLanding?: (url: string) => void;
   onWhyThisAd?: (url: string) => void;
+  onDoNotSell?: (decision: Decision) => void;
+  onReportFeedback?: (decision: Decision, reasonCode: string, action: string) => void;
   onClose?: () => void;
 }
 
@@ -32,16 +36,23 @@ export interface AdsosBannerProps {
  * AdsOS 4.0 React Native lifecycle-aware banner view.
  * Gates impression emission strictly on <Image onLoad> / view layout completion
  * (calling /v1/reservations/release on <Image onError> or unmount before render),
+ * renders sanitized passback HTML with zero billing beacons when passback == true,
  * measures real measureInWindow viewport intersection across AppState foreground ticks,
- * and validates landing URLs fail-closed.
+ * tracks clicks + safe landing URLs, and exposes Ad / Why this ad / Do Not Sell /
+ * Report-Mute / Close controls.
  */
 export function AdsosBanner(props: AdsosBannerProps) {
-  const { config, input, locale = 'en', width = 320, height = 50, onFilled, onNoFill, onError, onOpenLanding, onWhyThisAd, onClose } = props;
+  const {
+    config, input, locale = 'en', width = 320, height = 50,
+    onFilled, onPassback, onNoFill, onError, onOpenLanding, onWhyThisAd, onDoNotSell, onReportFeedback, onClose,
+  } = props;
   const [decision, setDecision] = useState<Decision | null>(null);
+  const [passbackHtml, setPassbackHtml] = useState<string | null>(null);
   const [closed, setClosed] = useState(false);
   const viewRef = useRef<View | null>(null);
   const renderedRef = useRef(false);
   const renderFailedRef = useRef(false);
+  const passbackRef = useRef(false);
   const anchoredRef = useRef(false);
   const visibleAtRef = useRef<number | null>(null);
   const continuousStartRef = useRef<number | null>(null);
@@ -58,7 +69,7 @@ export function AdsosBanner(props: AdsosBannerProps) {
   };
 
   const sampleViewability = (current: Decision) => {
-    if (!renderedRef.current || renderFailedRef.current) return;
+    if (!renderedRef.current || renderFailedRef.current || passbackRef.current) return;
     const node = viewRef.current;
     if (!node || typeof node.measureInWindow !== 'function') return;
     node.measureInWindow((x: number, y: number, w: number, h: number) => {
@@ -95,7 +106,7 @@ export function AdsosBanner(props: AdsosBannerProps) {
   };
 
   const handleAssetRendered = (current: Decision) => {
-    if (renderedRef.current || renderFailedRef.current || decisionRef.current !== current) return;
+    if (renderedRef.current || renderFailedRef.current || passbackRef.current || decisionRef.current !== current) return;
     renderedRef.current = true;
     visibleAtRef.current = Date.now();
     void trackImpression(config, current, true);
@@ -103,7 +114,7 @@ export function AdsosBanner(props: AdsosBannerProps) {
   };
 
   const handleAssetError = (current: Decision, reason = 'asset_load_error') => {
-    if (renderFailedRef.current || renderedRef.current || decisionRef.current !== current) return;
+    if (renderFailedRef.current || renderedRef.current || passbackRef.current || decisionRef.current !== current) return;
     renderFailedRef.current = true;
     stopPoller();
     void releaseOnNoRender(config, current, reason);
@@ -124,9 +135,11 @@ export function AdsosBanner(props: AdsosBannerProps) {
   useEffect(() => {
     let cancelled = false;
     setClosed(false);
+    setPassbackHtml(null);
     stopPoller();
     renderedRef.current = false;
     renderFailedRef.current = false;
+    passbackRef.current = false;
     anchoredRef.current = false;
     visibleAtRef.current = null;
     continuousStartRef.current = null;
@@ -137,6 +150,14 @@ export function AdsosBanner(props: AdsosBannerProps) {
           if (res.filled && res.decision) {
             void releaseOnNoRender(config, res.decision, 'banner_unmounted');
           }
+          return;
+        }
+        if (res.passback) {
+          passbackRef.current = true;
+          decisionRef.current = null;
+          setDecision(null);
+          setPassbackHtml(res.passbackHtml || '');
+          onPassback?.(res.passbackHtml || '');
           return;
         }
         if (!res.filled || !res.decision) {
@@ -156,7 +177,7 @@ export function AdsosBanner(props: AdsosBannerProps) {
     return () => {
       cancelled = true;
       stopPoller();
-      if (decisionRef.current && !renderedRef.current && !renderFailedRef.current) {
+      if (decisionRef.current && !renderedRef.current && !renderFailedRef.current && !passbackRef.current) {
         void releaseOnNoRender(config, decisionRef.current, 'banner_unmounted');
       }
     };
@@ -164,7 +185,7 @@ export function AdsosBanner(props: AdsosBannerProps) {
 
   const handlePress = () => {
     const current = decisionRef.current;
-    if (!current) return;
+    if (!current || passbackRef.current) return;
     const elapsed = visibleAtRef.current ? Math.max(0, Date.now() - visibleAtRef.current) : undefined;
     void trackClick(config, current, {
       visibleRatioBps: lastRatioRef.current,
@@ -193,15 +214,49 @@ export function AdsosBanner(props: AdsosBannerProps) {
     }
   };
 
+  const handleDoNotSell = () => {
+    if (decision) onDoNotSell?.(decision);
+  };
+
+  const handleReportMute = () => {
+    const current = decisionRef.current;
+    if (!current) return;
+    setClosed(true);
+    stopPoller();
+    void reportAdFeedback(config, {
+      decision: current,
+      brandId: input.brandId,
+      siteId: input.siteId,
+      zoneId: input.zoneId,
+      publisherId: input.publisherId,
+      userKey: input.userKey,
+      reasonCode: 'misleading',
+      action: 'report',
+    });
+    onReportFeedback?.(current, 'misleading', 'report');
+  };
+
   const handleClose = () => {
     setClosed(true);
-    if (decisionRef.current && !renderedRef.current && !renderFailedRef.current) {
+    if (decisionRef.current && !renderedRef.current && !renderFailedRef.current && !passbackRef.current) {
       void releaseOnNoRender(config, decisionRef.current, 'user_closed');
     }
     onClose?.();
   };
 
-  if (!decision || closed) {
+  if (closed) {
+    return <View style={{ width, height }} />;
+  }
+
+  if (passbackHtml !== null) {
+    return (
+      <View testID="adsos-passback" style={{ width, height, justifyContent: 'center', alignItems: 'center', overflow: 'hidden' }}>
+        <Text numberOfLines={3}>{passbackHtml.replace(/<[^>]+>/g, ' ').trim()}</Text>
+      </View>
+    );
+  }
+
+  if (!decision) {
     return <View style={{ width, height }} />;
   }
 
@@ -234,7 +289,7 @@ export function AdsosBanner(props: AdsosBannerProps) {
           </View>
         )}
       </Pressable>
-      {(showAdLabel || showAi || showWhy || showDns || showClose) && (
+      {comp && (
         <View
           style={{
             position: 'absolute',
@@ -265,8 +320,13 @@ export function AdsosBanner(props: AdsosBannerProps) {
             </Pressable>
           )}
           {showDns && (
-            <Text style={{ color: '#cbd5e1', fontSize: 10 }}>{i18n.doNotSell}</Text>
+            <Pressable onPress={handleDoNotSell} accessibilityRole="button">
+              <Text style={{ color: '#cbd5e1', fontSize: 10 }}>{i18n.doNotSell}</Text>
+            </Pressable>
           )}
+          <Pressable onPress={handleReportMute} accessibilityRole="button" accessibilityLabel="Report or mute ad">
+            <Text style={{ color: '#cbd5e1', fontSize: 10 }}>{i18n.reportOrMute}</Text>
+          </Pressable>
           {showClose && (
             <Pressable onPress={handleClose} accessibilityRole="button" accessibilityLabel="Close ad">
               <Text style={{ color: '#fff', fontSize: 12 }}>×</Text>

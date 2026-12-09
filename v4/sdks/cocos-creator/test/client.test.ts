@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { AdsosClient, COMPLIANCE_I18N_LABELS } from '../src/AdsosClient.ts';
 import { AdsosBannerView } from '../src/AdsosBannerView.ts';
+import { AdsosRewardedAd } from '../src/AdsosRewardedAd.ts';
 
-test('Cocos Creator SDK multi-brand, compliance, attestation & round-trip', async () => {
+test('Cocos Creator SDK multi-brand, render-gated impression, click, feedback, CMP receipt, passback & rewarded gate', async () => {
   const seen: Array<{ url: string; brand: string; body: Record<string, unknown> }> = [];
+  let mode: 'fill' | 'passback' = 'fill';
   const srv = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => { raw += c; });
@@ -13,11 +15,27 @@ test('Cocos Creator SDK multi-brand, compliance, attestation & round-trip', asyn
       const parsed = raw ? JSON.parse(raw) : {};
       seen.push({ url: req.url || '', brand: String(req.headers['x-adsos-brand-id'] || ''), body: parsed });
       if (req.url === '/v1/ad/request') {
+        if (mode === 'passback') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            ok: true,
+            fill: false,
+            passback: true,
+            passback_html: '<script>evil()</script><div onclick="x()">House Fallback</div>',
+            reason: 'no_fill',
+            decision: { fill: false, passback: true, width: 300, height: 250 },
+          }));
+          return;
+        }
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({
           ok: true,
           decision: {
             requestId: parsed.requestId,
+            campaignId: 'cmp_cc',
+            creativeId: 'cr_cc',
+            durationSec: 5,
+            landingUrl: 'https://advertiser.example/cocos',
             compliance: {
               matched_packs: ['EU_GDPR_DSA'],
               matched_pack_versions: ['2026.1'],
@@ -49,8 +67,18 @@ test('Cocos Creator SDK multi-brand, compliance, attestation & round-trip', asyn
   await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
   try {
     const port = (srv.address() as { port: number }).port;
+
+    // 1. Default brandId is "" and omits X-AdsOS-Brand-ID + brand_id
+    const defaultClient = new AdsosClient({ endpoint: `http://127.0.0.1:${port}` });
+    assert.equal(defaultClient.brandId, '');
+    await defaultClient.requestAd({ siteId: 's_def', zoneId: 'z_def', consent: { region: 'NONE' } });
+    assert.equal(seen[0].brand, '');
+    assert.equal(seen[0].body.brand_id, undefined);
+
+    // 2. Explicit brandId forwards X-AdsOS-Brand-ID and gates impression on confirmRendered()
     const client = new AdsosClient({ endpoint: `http://127.0.0.1:${port}`, brandId: 'br_games' });
     const banner = new AdsosBannerView(client);
+    const beforeCount = seen.length;
     const dec = await banner.load({
       siteId: 's_cc',
       zoneId: 'z_cc',
@@ -59,14 +87,64 @@ test('Cocos Creator SDK multi-brand, compliance, attestation & round-trip', asyn
       consent: { region: 'NONE', visitorAge: 22 },
     });
     assert.ok(dec);
-    assert.equal(seen[0].brand, 'br_games');
-    assert.equal((seen[0].body.device as { attestation: { token: string } }).attestation.token, 'pi_cc_1');
+    assert.equal(seen[beforeCount].brand, 'br_games');
+    assert.equal((seen[beforeCount].body.device as { attestation: { token: string } }).attestation.token, 'pi_cc_1');
+    // Impression MUST NOT fire before confirmRendered
+    assert.equal(seen.length, beforeCount + 1);
+    assert.equal(banner.isRendered(), false);
+
+    await banner.confirmRendered();
+    assert.equal(banner.isRendered(), true);
+    assert.equal(seen[beforeCount + 1].url, '/v1/events/batch');
+
     assert.equal(banner.complianceLabels('de').adLabel, 'Anzeige');
     assert.equal(Object.keys(COMPLIANCE_I18N_LABELS).length, 10);
     const visFired = await banner.onTickVisibility(0, 0, 300, 250, 400, 800, 1000);
     assert.equal(visFired, false);
     const visFired2 = await banner.onTickVisibility(0, 0, 300, 250, 400, 800, 2100);
     assert.equal(visFired2, true);
+
+    const landing = await banner.handleClick();
+    assert.equal(landing, 'https://advertiser.example/cocos');
+    assert.ok(seen.some((s) => s.url === '/v1/events/batch' && (s.body.events as any[])[0].event_type === 'click'));
+
+    const fbStatus = await banner.reportAd('misleading', 'report');
+    assert.equal(fbStatus, 200);
+    assert.ok(seen.some((s) => s.url === '/v1/public/ad-feedback'));
+
+    const cmpRes = await client.submitCmpReceipt({ siteId: 's_cc', consentMode: 'tcf_v2', region: 'GDPR', gdprApplies: true });
+    assert.equal(cmpRes.status, 200);
+    assert.ok(seen.some((s) => s.url === '/v1/public/cmp/receipt'));
+
+    // 3. Passback emits zero billing beacons
+    mode = 'passback';
+    const pbCountBefore = seen.length;
+    const pbBanner = new AdsosBannerView(client);
+    const pbDec = await pbBanner.load({ siteId: 's_cc', zoneId: 'z_pb', consent: { region: 'NONE' } });
+    assert.equal(pbDec, null);
+    assert.equal(pbBanner.isPassback(), true);
+    assert.equal(seen.length, pbCountBefore + 1); // only /v1/ad/request, zero beacons
+
+    // 4. Rewarded Ad refuses reward before completion, grants ONLY after countdown/video completion
+    mode = 'fill';
+    let earned = 0;
+    let verified = 0;
+    const rewarded = new AdsosRewardedAd(client, {
+      onVerifyReward: async () => { verified++; return true; },
+      onRewardEarned: () => { earned++; },
+    });
+    await rewarded.load('s_cc', 'z_rew', 'US');
+    await rewarded.show();
+    assert.equal(await rewarded.complete(), 0);
+    assert.equal(earned, 0);
+    assert.equal(verified, 0);
+
+    await rewarded.tickCountdown(2500);
+    assert.equal(earned, 0);
+    await rewarded.tickCountdown(2500);
+    assert.equal(rewarded.isCompleted(), true);
+    assert.equal(verified, 1);
+    assert.equal(earned, 1);
   } finally {
     srv.close();
   }

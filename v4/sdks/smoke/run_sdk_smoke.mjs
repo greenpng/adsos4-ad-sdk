@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 
 function parseArgs(argv) {
-  const out = { endpoint: '', siteId: 'site_smoke', zoneId: 'zone_smoke', brandId: 'br_default', offline: false };
+  const out = { endpoint: '', siteId: 'site_smoke', zoneId: 'zone_smoke', brandId: '', offline: false };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--endpoint' && argv[i + 1]) out.endpoint = argv[++i];
@@ -87,6 +87,18 @@ function startOfflineMockServer() {
       const pathOnly = (req.url || '').split('?')[0];
       const body = raw ? JSON.parse(raw) : {};
       if (pathOnly === '/v1/ad/request') {
+        if (body.zoneId === 'zone_passback') {
+          res.writeHead(200, { 'Content-Type': 'application/json', 'X-AdsOS-No-Fill-Reason': 'no_fill' });
+          res.end(JSON.stringify({
+            ok: true,
+            fill: false,
+            passback: true,
+            reason: 'no_fill',
+            passback_html: '<div class="pb">Passback</div>',
+            decision: { fill: false, passback: true, passbackHtml: '<div class="pb">Passback</div>', width: 300, height: 250, reason: 'no_fill' }
+          }));
+          return;
+        }
         const ctry = (body.geo && body.geo.country) || body.country || 'US';
         const consent = body.consent || {};
         if (consent.coppaChildDirected === true && Number(consent.visitorAge) > 0 && Number(consent.visitorAge) < 13) {
@@ -174,6 +186,26 @@ function startOfflineMockServer() {
         res.end('{"ok":true}');
         return;
       }
+      if (pathOnly === '/v1/public/ad-feedback') {
+        if (!body.reason_code) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end('{"ok":false,"error":"invalid_feedback"}');
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, feedback_id: 'fb_smoke', action: body.action || 'report', hidden: true }));
+        return;
+      }
+      if (pathOnly === '/v1/public/cmp/receipt') {
+        if (!body.consent_mode) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end('{"ok":false,"error":"invalid_receipt"}');
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, receipt_id: 'cmp_smoke', consent_mode: body.consent_mode }));
+        return;
+      }
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end('{"ok":false,"error":"not_found"}');
     });
@@ -213,9 +245,14 @@ async function run() {
           geo: { country: sc.country },
           consent: sc.consent
         };
+        const headers = { 'Content-Type': 'application/json' };
+        if (args.brandId) {
+          payload.brand_id = args.brandId;
+          headers['X-AdsOS-Brand-ID'] = args.brandId;
+        }
         const resp = await fetch(`${base}/v1/ad/request`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-AdsOS-Brand-ID': args.brandId },
+          headers,
           body: JSON.stringify(payload)
         });
         assert.ok(resp.status === 200 || resp.status === 204, `${sdk.id}/${sc.name} HTTP ${resp.status}`);
@@ -226,8 +263,9 @@ async function run() {
           if (sc.expectNoFillPrefix) {
             assert.ok(noFillReason.startsWith(sc.expectNoFillPrefix), `${sdk.id}/${sc.name} unexpected X-AdsOS-No-Fill-Reason=${noFillReason}`);
           }
-          const vastResp = await fetch(`${base}/v1/vast?site=${encodeURIComponent(args.siteId)}&zone=${encodeURIComponent(args.zoneId)}&placement=in_stream&brand_id=${encodeURIComponent(args.brandId)}`, {
-            headers: { 'X-AdsOS-Brand-ID': args.brandId }
+          const vastQ = `site=${encodeURIComponent(args.siteId)}&zone=${encodeURIComponent(args.zoneId)}&placement=in_stream` + (args.brandId ? `&brand_id=${encodeURIComponent(args.brandId)}` : '');
+          const vastResp = await fetch(`${base}/v1/vast?${vastQ}`, {
+            headers: args.brandId ? { 'X-AdsOS-Brand-ID': args.brandId } : {}
           });
           assert.ok(vastResp.status === 200 || vastResp.status === 204, `${sdk.id}/${sc.name} /v1/vast HTTP ${vastResp.status}`);
           lifecycleStepsPassed += 2;
@@ -250,38 +288,66 @@ async function run() {
           const trk = parsed.decision.trackers || {};
           const impProof = parseProof(trk.impression || '');
           const viewProof = parseProof(trk.viewability || '');
+          const clickProof = parseProof(trk.click || '');
           assert.ok(impProof.rid && impProof.exp && impProof.sig, `${sdk.id}/${sc.name} missing signed impression proof`);
 
-          // Step 2: /v1/events/batch (impression + viewability)
+          // Step 2: /v1/events/batch (impression + viewability + click)
           const batchResp = await fetch(`${base}/v1/events/batch`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-AdsOS-Brand-ID': args.brandId },
+            headers,
             body: JSON.stringify({
               events: [
                 { request_id: impProof.rid, event_type: 'impression', exp: impProof.exp, sig: impProof.sig, rendered: true },
-                { request_id: viewProof.rid || impProof.rid, event_type: 'viewability', exp: viewProof.exp || impProof.exp, sig: viewProof.sig || impProof.sig, visible_ratio_bps: 7500, continuous_visible_ms: 1100, page_visible: true, occluded: false }
+                { request_id: viewProof.rid || impProof.rid, event_type: 'viewability', exp: viewProof.exp || impProof.exp, sig: viewProof.sig || impProof.sig, visible_ratio_bps: 7500, continuous_visible_ms: 1100, page_visible: true, occluded: false },
+                { request_id: clickProof.rid || impProof.rid, event_type: 'click', exp: clickProof.exp || impProof.exp, sig: clickProof.sig || impProof.sig, time_to_click_ms: 400, visible_ratio_bps: 7500, page_visible: true }
               ]
             })
           });
           assert.ok(batchResp.status === 200 || batchResp.status === 202, `${sdk.id}/${sc.name} /v1/events/batch HTTP ${batchResp.status}`);
 
           // Step 3: /v1/vast
-          const vastResp = await fetch(`${base}/v1/vast?site=${encodeURIComponent(args.siteId)}&zone=${encodeURIComponent(args.zoneId)}&placement=in_stream&brand_id=${encodeURIComponent(args.brandId)}`, {
-            headers: { 'X-AdsOS-Brand-ID': args.brandId }
+          const vastQ = `site=${encodeURIComponent(args.siteId)}&zone=${encodeURIComponent(args.zoneId)}&placement=in_stream` + (args.brandId ? `&brand_id=${encodeURIComponent(args.brandId)}` : '');
+          const vastResp = await fetch(`${base}/v1/vast?${vastQ}`, {
+            headers: args.brandId ? { 'X-AdsOS-Brand-ID': args.brandId } : {}
           });
           assert.ok(vastResp.status === 200 || vastResp.status === 204, `${sdk.id}/${sc.name} /v1/vast HTTP ${vastResp.status}`);
 
           // Step 4: /v1/reservations/release
           const relResp = await fetch(`${base}/v1/reservations/release`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-AdsOS-Brand-ID': args.brandId },
+            headers,
             body: JSON.stringify({ request_id: impProof.rid, exp: impProof.exp, sig: impProof.sig, reason: 'smoke_release' })
           });
           assert.ok(relResp.status === 200 || relResp.status === 204, `${sdk.id}/${sc.name} /v1/reservations/release HTTP ${relResp.status}`);
-          lifecycleStepsPassed += 4;
+
+          // Step 5: /v1/public/ad-feedback & /v1/public/cmp/receipt
+          const fbResp = await fetch(`${base}/v1/public/ad-feedback`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ request_id: impProof.rid, site_id: args.siteId, zone_id: args.zoneId, reason_code: 'misleading', action: 'report' })
+          });
+          assert.equal(fbResp.status, 200, `${sdk.id}/${sc.name} /v1/public/ad-feedback HTTP ${fbResp.status}`);
+          const cmpResp = await fetch(`${base}/v1/public/cmp/receipt`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ site_id: args.siteId, zone_id: args.zoneId, consent_mode: 'custom', region: sc.country })
+          });
+          assert.equal(cmpResp.status, 200, `${sdk.id}/${sc.name} /v1/public/cmp/receipt HTTP ${cmpResp.status}`);
+          lifecycleStepsPassed += 6;
         }
         passed++;
       }
+    }
+    if (args.offline) {
+      const pbResp = await fetch(`${base}/v1/ad/request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requestId: 'smoke_pb', siteId: args.siteId, zoneId: 'zone_passback', consent: { region: 'NONE' } })
+      });
+      assert.equal(pbResp.status, 200);
+      const pbJson = await pbResp.json();
+      assert.equal(pbJson.passback, true);
+      assert.ok(pbJson.passback_html);
     }
     console.log(JSON.stringify({ ok: true, mode: args.offline ? 'offline' : 'live', endpoint: base, sdks: TEN_SDKS.length, scenarios: SCENARIOS.length, checks_passed: passed, lifecycle_steps_passed: lifecycleStepsPassed }));
   } finally {

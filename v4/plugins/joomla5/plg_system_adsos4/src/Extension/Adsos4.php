@@ -16,18 +16,63 @@ final class Adsos4 extends CMSPlugin
 {
     public const LICENSE = 'MIT';
 
+    private const ALLOWED_PATHS = [
+        '/v1/ad/request'              => 'application/json',
+        '/v1/ad/url'                  => 'application/json',
+        '/v1/bid'                     => 'application/json',
+        '/v1/events'                  => 'application/json',
+        '/v1/events/batch'            => 'application/json',
+        '/v1/imp'                     => 'application/json',
+        '/v1/view'                    => 'application/json',
+        '/v1/click'                   => 'application/json',
+        '/v1/track/click'             => 'application/json',
+        '/v1/sdk/config'              => 'application/json',
+        '/sdk/adsos.js'               => 'application/javascript; charset=utf-8',
+        '/sdk/adsos-vast.js'          => 'application/javascript; charset=utf-8',
+        '/sdk/adsos4-universal.js'    => 'application/javascript; charset=utf-8',
+        '/sdk/adsos-rt.js'            => 'application/javascript; charset=utf-8',
+        '/sdk/adsos-cmp.js'           => 'application/javascript; charset=utf-8',
+        '/sdk/adsos-verify-wrapper.js' => 'application/javascript; charset=utf-8',
+        '/v1/vast'                    => 'application/xml; charset=utf-8',
+        '/v1/ad/vast'                 => 'application/xml; charset=utf-8',
+        '/v1/reservations/release'    => 'application/json',
+        '/v1/verification/events'     => 'application/json',
+        '/v1/spc'                     => 'application/json',
+        '/v1/why-this-ad'             => 'text/html; charset=utf-8',
+        '/v1/public/ad-feedback'      => 'application/json',
+        '/v1/public/cmp/receipt'      => 'application/json',
+    ];
+
+    private static function bundledConfig(): array
+    {
+        $file = dirname(__DIR__, 2) . '/adsos4-config.json';
+        if (!is_file($file)) {
+            return [];
+        }
+        $parsed = json_decode((string) file_get_contents($file), true);
+        return is_array($parsed) ? $parsed : [];
+    }
+
     public function getSettings(): array
     {
         $defaultZone = (string) $this->params->get('default_zone_id', '');
         $zoneId      = (string) $this->params->get('zone_id', '');
         $cmpEnabled  = (bool) $this->params->get('cmp_enabled', true);
+        $proxySecret = (string) $this->params->get('proxy_secret', '');
+        if ($proxySecret === '') {
+            $bundled     = self::bundledConfig();
+            $proxySecret = (string) ($bundled['proxy_secret'] ?? '');
+        }
         return [
             'display_origin'       => rtrim((string) $this->params->get('display_origin', ''), '/'),
             'publisher_api_origin' => rtrim((string) $this->params->get('publisher_api_origin', ''), '/'),
-            'brand_id'             => (string) $this->params->get('brand_id', 'br_default'),
+            'brand_id'             => (string) $this->params->get('brand_id', ''),
+            'proxy_secret'         => $proxySecret,
             'site_id'              => (string) $this->params->get('site_id', ''),
             'default_zone_id'      => $defaultZone !== '' ? $defaultZone : $zoneId,
             'zone_id'              => $zoneId !== '' ? $zoneId : $defaultZone,
+            'format'               => (string) $this->params->get('format', 'banner'),
+            'slot_positions'       => (string) $this->params->get('slot_positions', 'after_title'),
             'cmp_enabled'          => $cmpEnabled,
             'cmp_mode'             => $cmpEnabled ? (string) $this->params->get('cmp_mode', 'auto') : 'off',
             'anti_adblock_proxy'   => (bool) $this->params->get('anti_adblock_proxy', true),
@@ -41,14 +86,50 @@ final class Adsos4 extends CMSPlugin
         if ($cfg['display_origin'] === '' || $cfg['zone_id'] === '') {
             return;
         }
-        $doc = $this->getApplication()->getDocument();
-        $doc->addScript($cfg['display_origin'] . '/sdk/adsos4-universal.js', ['defer' => false, 'async' => true], [
-            'data-brand'  => $cfg['brand_id'],
+        $doc  = $this->getApplication()->getDocument();
+        $base = $cfg['anti_adblock_proxy'] ? '/index.php?option=com_ajax&plugin=adsos4&group=system&format=raw&path=/sdk/adsos4-universal.js' : ($cfg['display_origin'] . '/sdk/adsos4-universal.js');
+        $attrs = [
             'data-site'   => $cfg['site_id'],
             'data-zone'   => $cfg['zone_id'],
             'data-cmp'    => $cfg['cmp_mode'],
             'data-locale' => $cfg['locale'],
-        ]);
+            'data-format' => $cfg['format'],
+        ];
+        if ($cfg['brand_id'] !== '') {
+            $attrs['data-brand'] = $cfg['brand_id'];
+        }
+        $doc->addScript($base, ['defer' => false, 'async' => true], $attrs);
+    }
+
+    public function onContentAfterTitle($context, $article, $params, $limitstart = 0): string
+    {
+        $cfg = $this->getSettings();
+        if ($cfg['slot_positions'] !== 'after_title' || $cfg['display_origin'] === '' || $cfg['zone_id'] === '') {
+            return '';
+        }
+        $brandAttr = $cfg['brand_id'] !== '' ? ' data-adsos-brand="' . htmlspecialchars($cfg['brand_id'], ENT_QUOTES, 'UTF-8') . '"' : '';
+        return sprintf(
+            '<div class="adsos4-zone" data-adsos-zone="%s" data-adsos-site="%s" data-adsos-format="%s"%s></div>',
+            htmlspecialchars($cfg['zone_id'], ENT_QUOTES, 'UTF-8'),
+            htmlspecialchars($cfg['site_id'], ENT_QUOTES, 'UTF-8'),
+            htmlspecialchars($cfg['format'], ENT_QUOTES, 'UTF-8'),
+            $brandAttr
+        );
+    }
+
+    public function onAjaxAdsos4(): string
+    {
+        $app    = $this->getApplication();
+        $input  = $app->getInput();
+        $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+        $path   = (string) $input->getString('path', '');
+        $body   = $method === 'POST' ? (string) file_get_contents('php://input') : '';
+        $res    = $this->proxyRequest($method, $path, $body);
+        http_response_code((int) $res['status']);
+        if ((int) $res['status'] !== 204 && !empty($res['content_type'])) {
+            header('Content-Type: ' . $res['content_type']);
+        }
+        return (string) $res['body'];
     }
 
     public function syncAdsTxt(): string
@@ -64,9 +145,13 @@ final class Adsos4 extends CMSPlugin
                 CURLOPT_SSL_VERIFYHOST => 2,
             ],
         ]);
+        $headers = ['Accept' => 'text/plain'];
+        if ($cfg['brand_id'] !== '') {
+            $headers['X-AdsOS-Brand-ID'] = $cfg['brand_id'];
+        }
         $resp = $http->get(
             $pubApi . '/v1/sites/' . rawurlencode($cfg['site_id']) . '/ads-txt',
-            ['Accept' => 'text/plain', 'X-AdsOS-Brand-ID' => $cfg['brand_id']],
+            $headers,
             5
         );
         return $resp->code === 200 ? (string) $resp->body : '';
@@ -74,25 +159,67 @@ final class Adsos4 extends CMSPlugin
 
     public function proxyRequest(string $method, string $path, string $body = ''): array
     {
-        $cfg   = $this->getSettings();
-        $allow = ['/sdk/adsos.js', '/sdk/adsos-rt.js', '/sdk/adsos-cmp.js', '/sdk/adsos4-universal.js', '/v1/ad/request', '/v1/events/batch'];
-        if (!\in_array($path, $allow, true) || $cfg['display_origin'] === '' || empty($cfg['anti_adblock_proxy'])) {
-            return ['status' => 403, 'body' => '{"ok":false,"error":"forbidden_proxy_path"}'];
+        $cfg        = $this->getSettings();
+        $normMethod = strtoupper(trim($method));
+        if (!\in_array($normMethod, ['GET', 'POST', 'OPTIONS'], true)) {
+            return ['status' => 405, 'content_type' => 'application/json', 'body' => '{"ok":false,"error":"method_not_allowed"}'];
         }
+        $rawPath  = trim($path);
+        $qPos     = strpos($rawPath, '?');
+        $pathOnly = $qPos === false ? $rawPath : substr($rawPath, 0, $qPos);
+        $query    = $qPos === false ? '' : substr($rawPath, $qPos + 1);
+        if (str_contains($pathOnly, '..')) {
+            return ['status' => 403, 'content_type' => 'application/json', 'body' => '{"ok":false,"error":"forbidden_proxy_path"}'];
+        }
+        $cleanPath = '/' . ltrim($pathOnly, '/');
+        if (!isset(self::ALLOWED_PATHS[$cleanPath]) || $cfg['display_origin'] === '' || empty($cfg['anti_adblock_proxy'])) {
+            return ['status' => 403, 'content_type' => 'application/json', 'body' => '{"ok":false,"error":"forbidden_proxy_path"}'];
+        }
+        if ($normMethod === 'OPTIONS') {
+            return ['status' => 204, 'content_type' => 'application/json', 'body' => ''];
+        }
+        $requestUri = $cleanPath . ($query !== '' ? '?' . $query : '');
+        $fwdFor     = trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+        $fwdUA      = substr(trim((string) ($_SERVER['HTTP_USER_AGENT'] ?? '')), 0, 512);
+        $siteId     = trim($cfg['site_id']);
+        $ts         = (string) time();
+        $headers    = [
+            'X-AdsOS-Proxy-Site-ID'   => $siteId,
+            'X-AdsOS-Proxy-Timestamp' => $ts,
+        ];
+        if ($normMethod === 'POST') {
+            $headers['Content-Type'] = 'application/json';
+        }
+        if ($cfg['brand_id'] !== '') {
+            $headers['X-AdsOS-Brand-ID'] = $cfg['brand_id'];
+        }
+        if ($fwdFor !== '') {
+            $headers['X-AdsOS-Forwarded-For'] = $fwdFor;
+        }
+        if ($fwdUA !== '') {
+            $headers['X-AdsOS-Forwarded-UA'] = $fwdUA;
+            $headers['User-Agent']           = $fwdUA;
+        }
+        $secret = trim($cfg['proxy_secret']);
+        if ($secret !== '' && $fwdFor !== '') {
+            $canonical                          = $ts . "\n" . $siteId . "\n" . $fwdFor . "\n" . $fwdUA . "\n" . $normMethod . "\n" . $requestUri;
+            $headers['X-AdsOS-Proxy-Signature'] = hash_hmac('sha256', $canonical, $secret);
+        }
+
         $http = HttpFactory::getHttp([
             'transport.curl' => [
                 CURLOPT_SSL_VERIFYPEER => true,
                 CURLOPT_SSL_VERIFYHOST => 2,
             ],
         ]);
-        $headers = [
-            'Content-Type'     => 'application/json',
-            'X-AdsOS-Brand-ID' => $cfg['brand_id'],
-        ];
-        $url = $cfg['display_origin'] . $path;
-        $resp = strtoupper($method) === 'POST'
+        $url  = $cfg['display_origin'] . $requestUri;
+        $resp = $normMethod === 'POST'
             ? $http->post($url, $body, $headers, 5)
             : $http->get($url, $headers, 5);
-        return ['status' => (int) $resp->code, 'body' => (string) $resp->body];
+        return [
+            'status'       => (int) $resp->code,
+            'content_type' => self::ALLOWED_PATHS[$cleanPath],
+            'body'         => (string) $resp->body,
+        ];
     }
 }

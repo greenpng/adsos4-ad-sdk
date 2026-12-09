@@ -11,5 +11,10 @@
   "why_this_ad": "이 광고가 표시되는 이유",
   "do_not_sell": "개인정보 판매 거부",
   "ai_disclosure": "AI 생성",
-  "save_settings": "설정 저장"
+  "save_settings": "설정 저장",
+  "report_ad": "광고 신고",
+  "mute_ad": "광고 숨기기",
+  "feedback_submitted": "신고가 접수되어 광고를 숨겼습니다.",
+  "close_ad": "광고 닫기",
+  "skip_ad": "광고 건너뛰기"
 }

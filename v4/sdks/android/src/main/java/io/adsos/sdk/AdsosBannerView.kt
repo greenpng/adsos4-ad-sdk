@@ -1,8 +1,10 @@
 package io.adsos.sdk
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.AttributeSet
@@ -22,8 +24,9 @@ import kotlin.math.roundToInt
 /**
  * AdsOS 4.0 Android lifecycle-aware banner container.
  * Gates impression emission strictly on WebView load completion (calling releaseOnNoRender on
- * load failure or early destroy), measures real Rect intersection against window bounds,
- * and pauses continuous viewability measurement when backgrounded.
+ * load failure or early destroy), renders sanitized passback HTML with zero billing beacons,
+ * measures real Rect intersection against window bounds, tracks clicks + safe landing URLs,
+ * and exposes localized Ad / Why this ad / Do Not Sell / Report-Mute / Close controls.
  */
 class AdsosBannerView @JvmOverloads constructor(
     context: Context,
@@ -31,11 +34,14 @@ class AdsosBannerView @JvmOverloads constructor(
 ) : FrameLayout(context, attrs) {
     private var client: AdsosClient? = null
     private var activeDecision: AdsosClient.Decision? = null
+    private var activeInput: AdsosClient.AdInput? = null
     private var foreground = true
     private var rendered = false
     private var renderFailed = false
+    private var passbackActive = false
     private var anchored = false
     private var continuousVisibleMs = 0L
+    private var renderedAtMs = 0L
     private var lastTickAtMs = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
     private var webView: WebView? = null
@@ -43,13 +49,17 @@ class AdsosBannerView @JvmOverloads constructor(
     private val ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     var onWhyThisAd: ((String) -> Unit)? = null
+    var onDoNotSell: ((AdsosClient.Decision) -> Unit)? = null
+    var onReportFeedback: ((AdsosClient.Decision, String, String) -> Unit)? = null
+    var onOpenLanding: ((String) -> Unit)? = null
+    var onPassback: ((String) -> Unit)? = null
     var onClose: (() -> Unit)? = null
 
     private val viewabilityPoller = object : Runnable {
         override fun run() {
             val d = activeDecision ?: return
             val c = client ?: return
-            if (!rendered || renderFailed) return
+            if (!rendered || renderFailed || passbackActive) return
 
             val ratioBps = computeVisibleRatioBps()
             val minBps = if (d.width * d.height >= 242_500) 3000 else 5000
@@ -81,17 +91,20 @@ class AdsosBannerView @JvmOverloads constructor(
         }
     }
 
-    fun configure(endpoint: String, brandId: String = "br_default", locale: String = "en") {
+    fun configure(endpoint: String, brandId: String = "", locale: String = "en") {
         client = AdsosClient(endpoint, brandId = brandId)
         this.locale = locale
     }
 
     fun load(input: AdsosClient.AdInput, onNoFill: (() -> Unit)? = null, onError: ((Throwable) -> Unit)? = null) {
         val c = client ?: return
+        activeInput = input
         rendered = false
         renderFailed = false
+        passbackActive = false
         anchored = false
         continuousVisibleMs = 0L
+        renderedAtMs = 0L
         mainHandler.removeCallbacks(viewabilityPoller)
 
         ioExecutor.execute {
@@ -101,6 +114,12 @@ class AdsosBannerView @JvmOverloads constructor(
                         is AdsosClient.AdResult.NoFill -> {
                             activeDecision = null
                             onNoFill?.invoke()
+                        }
+                        is AdsosClient.AdResult.Passback -> {
+                            activeDecision = null
+                            passbackActive = true
+                            renderPassbackIntoWebView(res.passbackHtml)
+                            onPassback?.invoke(res.passbackHtml)
                         }
                         is AdsosClient.AdResult.Filled -> {
                             activeDecision = res.decision
@@ -114,16 +133,56 @@ class AdsosBannerView @JvmOverloads constructor(
         }
     }
 
+    private fun renderPassbackIntoWebView(passbackHtml: String) {
+        removeAllViews()
+        val wv = WebView(context).apply {
+            settings.javaScriptEnabled = false
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            tag = "adsos-passback"
+        }
+        webView = wv
+        addView(wv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        val safeDoc = "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
+            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'\">" +
+            "<style>html,body{margin:0;padding:0;overflow:hidden}</style></head><body>" +
+            AdsosClient.sanitizePassbackHtml(passbackHtml) + "</body></html>"
+        wv.loadDataWithBaseURL(null, safeDoc, "text/html", "utf-8", null)
+    }
+
+    private fun handleCreativeTap(decision: AdsosClient.Decision) {
+        val c = client ?: return
+        if (passbackActive) return
+        val elapsed = if (renderedAtMs > 0L) max(0L, System.currentTimeMillis() - renderedAtMs) else 0L
+        val ratio = computeVisibleRatioBps()
+        val pageVis = foreground
+        ioExecutor.execute {
+            runCatching { c.trackClick(decision, elapsed, ratio, pageVis) }
+        }
+        val safeUrl = c.resolveSafeLanding(decision) ?: return
+        if (onOpenLanding != null) {
+            onOpenLanding?.invoke(safeUrl)
+        } else {
+            runCatching {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }
+        }
+    }
+
     private fun renderIntoWebView(decision: AdsosClient.Decision) {
         removeAllViews()
         val wv = WebView(context).apply {
             settings.javaScriptEnabled = false
             settings.allowFileAccess = false
             settings.allowContentAccess = false
+            setOnClickListener { handleCreativeTap(decision) }
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
-                    if (renderFailed || rendered || activeDecision != decision) return
+                    if (renderFailed || rendered || passbackActive || activeDecision != decision) return
                     rendered = true
+                    renderedAtMs = System.currentTimeMillis()
                     ioExecutor.execute {
                         runCatching { client?.trackImpression(decision, rendered = true) }
                     }
@@ -135,15 +194,25 @@ class AdsosBannerView @JvmOverloads constructor(
                         failRender(decision, "asset_load_error")
                     }
                 }
+
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    handleCreativeTap(decision)
+                    return true
+                }
             }
         }
         webView = wv
         addView(wv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         renderComplianceOverlay(decision)
+        val bodyHtml = decision.html ?: if (!decision.imageUrl.isNullOrEmpty()) {
+            "<img src=\"${decision.imageUrl}\" style=\"width:100%;height:100%;object-fit:contain;display:block\"/>"
+        } else {
+            ""
+        }
         val safeDoc = "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'\">" +
             "<style>html,body{margin:0;padding:0;overflow:hidden}</style></head><body>" +
-            (decision.html ?: "") + "</body></html>"
+            bodyHtml + "</body></html>"
         wv.loadDataWithBaseURL(null, safeDoc, "text/html", "utf-8", null)
     }
 
@@ -192,8 +261,20 @@ class AdsosBannerView @JvmOverloads constructor(
                 setTextColor(Color.LTGRAY)
                 textSize = 10f
                 setPadding(0, 0, 12, 0)
+                setOnClickListener {
+                    onDoNotSell?.invoke(decision)
+                }
             })
         }
+        bar.addView(TextView(context).apply {
+            text = strings["reportOrMute"] ?: "Report / Mute"
+            setTextColor(Color.LTGRAY)
+            textSize = 10f
+            setPadding(0, 0, 12, 0)
+            setOnClickListener {
+                submitAdFeedback(decision, "misleading", "report")
+            }
+        })
         if (comp.oneClickCloseRequired) {
             bar.addView(Button(context).apply {
                 text = "×"
@@ -201,7 +282,7 @@ class AdsosBannerView @JvmOverloads constructor(
                 contentDescription = "Close ad"
                 setOnClickListener {
                     visibility = View.GONE
-                    if (!rendered && !renderFailed) {
+                    if (!rendered && !renderFailed && !passbackActive) {
                         ioExecutor.execute { runCatching { c.releaseOnNoRender(decision, "user_closed") } }
                     }
                     onClose?.invoke()
@@ -213,8 +294,36 @@ class AdsosBannerView @JvmOverloads constructor(
         }
     }
 
+    fun submitAdFeedback(
+        decision: AdsosClient.Decision? = activeDecision,
+        reasonCode: String = "misleading",
+        action: String = "report",
+        comment: String = "",
+    ) {
+        val d = decision ?: return
+        val c = client ?: return
+        val inp = activeInput
+        visibility = View.GONE
+        mainHandler.removeCallbacks(viewabilityPoller)
+        ioExecutor.execute {
+            runCatching {
+                c.reportAdFeedback(
+                    decision = d,
+                    reasonCode = reasonCode,
+                    action = action,
+                    comment = comment,
+                    siteId = inp?.siteId ?: "",
+                    zoneId = inp?.zoneId ?: "",
+                    publisherId = inp?.publisherId ?: "",
+                    userKey = inp?.userKey ?: "",
+                )
+            }
+        }
+        onReportFeedback?.invoke(d, reasonCode, action)
+    }
+
     private fun failRender(decision: AdsosClient.Decision, reason: String) {
-        if (renderFailed || rendered) return
+        if (renderFailed || rendered || passbackActive) return
         renderFailed = true
         mainHandler.removeCallbacks(viewabilityPoller)
         ioExecutor.execute {
@@ -248,7 +357,7 @@ class AdsosBannerView @JvmOverloads constructor(
     fun onForeground() {
         foreground = true
         lastTickAtMs = System.currentTimeMillis()
-        if (rendered && !renderFailed && activeDecision != null) {
+        if (rendered && !renderFailed && !passbackActive && activeDecision != null) {
             mainHandler.removeCallbacks(viewabilityPoller)
             mainHandler.post(viewabilityPoller)
         }
@@ -264,7 +373,7 @@ class AdsosBannerView @JvmOverloads constructor(
         mainHandler.removeCallbacks(viewabilityPoller)
         val d = activeDecision
         val c = client
-        if (d != null && c != null && !rendered) {
+        if (d != null && c != null && !rendered && !passbackActive) {
             ioExecutor.execute {
                 runCatching { c.releaseOnNoRender(d, "view_destroyed") }
             }

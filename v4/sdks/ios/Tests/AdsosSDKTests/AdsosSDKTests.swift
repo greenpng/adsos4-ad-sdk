@@ -113,7 +113,7 @@ final class AdsosSDKTests: XCTestCase {
                     ],
                 ]
                 return (200, try! JSONSerialization.data(withJSONObject: payload))
-            case "/v1/events/batch", "/v1/reservations/release":
+            case "/v1/events/batch", "/v1/reservations/release", "/v1/public/ad-feedback", "/v1/public/cmp/receipt":
                 return (200, Data("{\"ok\":true}".utf8))
             default:
                 return (404, Data())
@@ -175,6 +175,14 @@ final class AdsosSDKTests: XCTestCase {
         let relBody = try JSONSerialization.jsonObject(with: MockURLProtocol.requests[3].bodyData) as! [String: Any]
         XCTAssertEqual(relBody["reason"] as? String, "asset_load_error")
         XCTAssertEqual(relBody["sig"] as? String, "sigimp")
+
+        XCTAssertNil(req0["brand_id"])
+        let clkStatus = try await client.trackClick(decision, timeToClickMs: 320, visibleRatioBps: 7500, pageVisible: true)
+        XCTAssertEqual(clkStatus, 200)
+        let fbStatus = try await client.reportAdFeedback(decision: decision, reasonCode: "misleading", action: "report")
+        XCTAssertEqual(fbStatus, 200)
+        let cmpStatus = try await client.submitCmpReceipt(siteId: "site_1", consentMode: "tcf_v2", region: "GDPR", gdprApplies: true)
+        XCTAssertEqual(cmpStatus, 200)
     }
 
     func testNoFillAndServerError() async throws {

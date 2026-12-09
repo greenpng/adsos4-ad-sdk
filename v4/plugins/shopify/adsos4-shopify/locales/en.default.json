@@ -11,5 +11,10 @@
   "why_this_ad": "Why this ad",
   "do_not_sell": "Do Not Sell My Info",
   "ai_disclosure": "AI-generated",
-  "save_settings": "Save Settings"
+  "save_settings": "Save Settings",
+  "report_ad": "Report Ad",
+  "mute_ad": "Mute Ad",
+  "feedback_submitted": "Feedback received. Ad hidden.",
+  "close_ad": "Close ad",
+  "skip_ad": "Skip Ad"
 }

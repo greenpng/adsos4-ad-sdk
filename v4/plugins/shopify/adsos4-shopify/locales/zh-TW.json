@@ -11,5 +11,10 @@
   "why_this_ad": "為什麼看到此廣告",
   "do_not_sell": "請勿出售我的個人資訊",
   "ai_disclosure": "由AI生成",
-  "save_settings": "儲存設定"
+  "save_settings": "儲存設定",
+  "report_ad": "檢舉廣告",
+  "mute_ad": "不再顯示此廣告",
+  "feedback_submitted": "感謝您的回饋，已隱藏此廣告",
+  "close_ad": "關閉廣告",
+  "skip_ad": "略過廣告"
 }

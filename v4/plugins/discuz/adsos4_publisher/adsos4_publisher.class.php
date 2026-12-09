@@ -12,6 +12,43 @@ class plugin_adsos4_publisher
 {
     public const LICENSE = 'MIT';
 
+    private const ALLOWED_PATHS = [
+        '/v1/ad/request'              => 'application/json',
+        '/v1/ad/url'                  => 'application/json',
+        '/v1/bid'                     => 'application/json',
+        '/v1/events'                  => 'application/json',
+        '/v1/events/batch'            => 'application/json',
+        '/v1/imp'                     => 'application/json',
+        '/v1/view'                    => 'application/json',
+        '/v1/click'                   => 'application/json',
+        '/v1/track/click'             => 'application/json',
+        '/v1/sdk/config'              => 'application/json',
+        '/sdk/adsos.js'               => 'application/javascript; charset=utf-8',
+        '/sdk/adsos-vast.js'          => 'application/javascript; charset=utf-8',
+        '/sdk/adsos4-universal.js'    => 'application/javascript; charset=utf-8',
+        '/sdk/adsos-rt.js'            => 'application/javascript; charset=utf-8',
+        '/sdk/adsos-cmp.js'           => 'application/javascript; charset=utf-8',
+        '/sdk/adsos-verify-wrapper.js' => 'application/javascript; charset=utf-8',
+        '/v1/vast'                    => 'application/xml; charset=utf-8',
+        '/v1/ad/vast'                 => 'application/xml; charset=utf-8',
+        '/v1/reservations/release'    => 'application/json',
+        '/v1/verification/events'     => 'application/json',
+        '/v1/spc'                     => 'application/json',
+        '/v1/why-this-ad'             => 'text/html; charset=utf-8',
+        '/v1/public/ad-feedback'      => 'application/json',
+        '/v1/public/cmp/receipt'      => 'application/json',
+    ];
+
+    private static function bundledConfig(): array
+    {
+        $file = __DIR__ . '/adsos4-config.json';
+        if (!is_file($file)) {
+            return [];
+        }
+        $parsed = json_decode((string) file_get_contents($file), true);
+        return is_array($parsed) ? $parsed : [];
+    }
+
     public static function getSettings(): array
     {
         global $_G;
@@ -19,12 +56,19 @@ class plugin_adsos4_publisher
         $defaultZone = (string) ($vars['default_zone_id'] ?? ($vars['zone_id'] ?? ''));
         $cmpEnabled = isset($vars['cmp_enabled']) ? ((string) $vars['cmp_enabled'] !== '0') : true;
         $antiAdblock = isset($vars['anti_adblock_proxy']) ? ((string) $vars['anti_adblock_proxy'] !== '0') : true;
+        $proxySecret = (string) ($vars['proxy_secret'] ?? '');
+        if ($proxySecret === '') {
+            $bundled = self::bundledConfig();
+            $proxySecret = (string) ($bundled['proxy_secret'] ?? '');
+        }
         return [
-            'brand_id'             => (string) ($vars['brand_id'] ?? 'br_default'),
+            'brand_id'             => (string) ($vars['brand_id'] ?? ''),
+            'proxy_secret'         => $proxySecret,
             'site_id'              => (string) ($vars['site_id'] ?? ''),
             'default_zone_id'      => $defaultZone,
             'display_origin'       => rtrim((string) ($vars['display_origin'] ?? ''), '/'),
             'publisher_api_origin' => rtrim((string) ($vars['publisher_api_origin'] ?? ''), '/'),
+            'format'               => (string) ($vars['format'] ?? 'banner'),
             'locale'               => (string) ($vars['locale'] ?? 'auto'),
             'cmp_enabled'          => $cmpEnabled,
             'cmp_mode'             => $cmpEnabled ? (string) ($vars['cmp_mode'] ?? 'auto') : 'off',
@@ -38,14 +82,32 @@ class plugin_adsos4_publisher
         if ($cfg['display_origin'] === '' || $cfg['default_zone_id'] === '') {
             return '';
         }
+        $src = $cfg['anti_adblock_proxy']
+            ? '/plugin.php?id=adsos4_publisher:proxy&path=/sdk/adsos4-universal.js'
+            : ($cfg['display_origin'] . '/sdk/adsos4-universal.js');
+        $brandAttr = $cfg['brand_id'] !== '' ? ' data-brand="' . htmlspecialchars($cfg['brand_id'], ENT_QUOTES, 'UTF-8') . '"' : '';
         return sprintf(
-            '<script async src="%s/sdk/adsos4-universal.js" data-brand="%s" data-site="%s" data-zone="%s" data-cmp="%s" data-locale="%s"></script>',
-            htmlspecialchars($cfg['display_origin'], ENT_QUOTES, 'UTF-8'),
-            htmlspecialchars($cfg['brand_id'], ENT_QUOTES, 'UTF-8'),
+            '<script async src="%s" data-site="%s" data-zone="%s" data-cmp="%s" data-locale="%s" data-format="%s"%s></script>',
+            htmlspecialchars($src, ENT_QUOTES, 'UTF-8'),
             htmlspecialchars($cfg['site_id'], ENT_QUOTES, 'UTF-8'),
             htmlspecialchars($cfg['default_zone_id'], ENT_QUOTES, 'UTF-8'),
             htmlspecialchars($cfg['cmp_mode'], ENT_QUOTES, 'UTF-8'),
-            htmlspecialchars($cfg['locale'], ENT_QUOTES, 'UTF-8')
+            htmlspecialchars($cfg['locale'], ENT_QUOTES, 'UTF-8'),
+            htmlspecialchars($cfg['format'], ENT_QUOTES, 'UTF-8'),
+            $brandAttr
+        );
+    }
+
+    public function global_footer(): string
+    {
+        $cfg = self::getSettings();
+        if ($cfg['display_origin'] === '' || $cfg['default_zone_id'] === '' || $cfg['format'] !== 'sticky_bar') {
+            return '';
+        }
+        return sprintf(
+            '<div class="adsos4-zone" data-adsos-zone="%s" data-adsos-site="%s" data-adsos-format="sticky_bar"></div>',
+            htmlspecialchars($cfg['default_zone_id'], ENT_QUOTES, 'UTF-8'),
+            htmlspecialchars($cfg['site_id'], ENT_QUOTES, 'UTF-8')
         );
     }
 
@@ -56,16 +118,17 @@ class plugin_adsos4_publisher
         if ($pubApi === '' || $cfg['site_id'] === '') {
             return '';
         }
+        $headers = ['Accept: text/plain'];
+        if ($cfg['brand_id'] !== '') {
+            $headers[] = 'X-AdsOS-Brand-ID: ' . $cfg['brand_id'];
+        }
         $ch = curl_init($pubApi . '/v1/sites/' . rawurlencode($cfg['site_id']) . '/ads-txt');
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_TIMEOUT => 5,
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_HTTPHEADER => [
-                'Accept: text/plain',
-                'X-AdsOS-Brand-ID: ' . ($cfg['brand_id'] !== '' ? $cfg['brand_id'] : 'br_default'),
-            ],
+            CURLOPT_HTTPHEADER => $headers,
         ]);
         $resp = (string) curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -73,31 +136,105 @@ class plugin_adsos4_publisher
         return $code === 200 ? $resp : '';
     }
 
-    public static function strictProxy(string $origin, string $brandId, string $method, string $path, string $body = ''): array
-    {
-        $allowed = ['/sdk/adsos.js', '/sdk/adsos-rt.js', '/sdk/adsos-cmp.js', '/sdk/adsos4-universal.js', '/v1/ad/request', '/v1/events/batch'];
-        $clean = '/' . ltrim((string) strtok($path, '?'), '/');
-        if (!in_array($clean, $allowed, true) || $origin === '') {
-            return ['status' => 403, 'body' => '{"ok":false,"error":"forbidden_proxy_path"}'];
+    public static function strictProxy(
+        string $origin,
+        string $brandId,
+        string $method,
+        string $path,
+        string $body = '',
+        string $proxySecret = '',
+        string $siteId = ''
+    ): array {
+        $normMethod = strtoupper(trim($method));
+        if (!in_array($normMethod, ['GET', 'POST', 'OPTIONS'], true)) {
+            return ['status' => 405, 'content_type' => 'application/json', 'body' => '{"ok":false,"error":"method_not_allowed"}'];
         }
-        $ch = curl_init(rtrim($origin, '/') . $clean);
+        $raw = trim($path);
+        $qPos = strpos($raw, '?');
+        $pathOnly = $qPos === false ? $raw : substr($raw, 0, $qPos);
+        $query = $qPos === false ? '' : substr($raw, $qPos + 1);
+        if (str_contains($pathOnly, '..')) {
+            return ['status' => 403, 'content_type' => 'application/json', 'body' => '{"ok":false,"error":"forbidden_proxy_path"}'];
+        }
+        $clean = '/' . ltrim($pathOnly, '/');
+        if (!isset(self::ALLOWED_PATHS[$clean]) || $origin === '') {
+            return ['status' => 403, 'content_type' => 'application/json', 'body' => '{"ok":false,"error":"forbidden_proxy_path"}'];
+        }
+        if ($normMethod === 'OPTIONS') {
+            return ['status' => 204, 'content_type' => 'application/json', 'body' => ''];
+        }
+        $requestUri = $clean . ($query !== '' ? '?' . $query : '');
+        $fwdFor = trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+        $fwdUA = substr(trim((string) ($_SERVER['HTTP_USER_AGENT'] ?? '')), 0, 512);
+        $cleanSite = trim($siteId);
+        $ts = (string) time();
+        $headers = [
+            'X-AdsOS-Proxy-Site-ID: ' . $cleanSite,
+            'X-AdsOS-Proxy-Timestamp: ' . $ts,
+        ];
+        if ($normMethod === 'POST') {
+            $headers[] = 'Content-Type: application/json';
+        }
+        if (trim($brandId) !== '') {
+            $headers[] = 'X-AdsOS-Brand-ID: ' . trim($brandId);
+        }
+        if ($fwdFor !== '') {
+            $headers[] = 'X-AdsOS-Forwarded-For: ' . $fwdFor;
+        }
+        if ($fwdUA !== '') {
+            $headers[] = 'X-AdsOS-Forwarded-UA: ' . $fwdUA;
+            $headers[] = 'User-Agent: ' . $fwdUA;
+        }
+        $secret = trim($proxySecret);
+        if ($secret !== '' && $fwdFor !== '') {
+            $canonical = $ts . "\n" . $cleanSite . "\n" . $fwdFor . "\n" . $fwdUA . "\n" . $normMethod . "\n" . $requestUri;
+            $headers[] = 'X-AdsOS-Proxy-Signature: ' . hash_hmac('sha256', $canonical, $secret);
+        }
+
+        $ch = curl_init(rtrim($origin, '/') . $requestUri);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_TIMEOUT => 5,
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_HTTPHEADER => [
-                'Content-Type: application/json',
-                'X-AdsOS-Brand-ID: ' . ($brandId !== '' ? $brandId : 'br_default'),
-            ],
+            CURLOPT_HTTPHEADER => $headers,
         ]);
-        if (strtoupper($method) === 'POST') {
+        if ($normMethod === 'POST') {
             curl_setopt($ch, CURLOPT_POST, true);
             curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
         }
         $resp = (string) curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $upCt = (string) curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
         curl_close($ch);
-        return ['status' => $code > 0 ? $code : 200, 'body' => $resp];
+        return [
+            'status' => $code > 0 ? $code : 200,
+            'content_type' => $upCt !== '' ? $upCt : self::ALLOWED_PATHS[$clean],
+            'body' => $resp,
+        ];
+    }
+}
+
+class plugin_adsos4_publisher_forum extends plugin_adsos4_publisher
+{
+    public function viewthread_posttop_output(): array
+    {
+        $cfg = self::getSettings();
+        if ($cfg['display_origin'] === '' || $cfg['default_zone_id'] === '') {
+            return [];
+        }
+        $brandAttr = $cfg['brand_id'] !== '' ? ' data-adsos-brand="' . htmlspecialchars($cfg['brand_id'], ENT_QUOTES, 'UTF-8') . '"' : '';
+        return [sprintf(
+            '<div class="adsos4-zone" data-adsos-zone="%s" data-adsos-site="%s" data-adsos-format="%s"%s></div>',
+            htmlspecialchars($cfg['default_zone_id'], ENT_QUOTES, 'UTF-8'),
+            htmlspecialchars($cfg['site_id'], ENT_QUOTES, 'UTF-8'),
+            htmlspecialchars($cfg['format'], ENT_QUOTES, 'UTF-8'),
+            $brandAttr
+        )];
+    }
+
+    public function forumdisplay_thread_output(): array
+    {
+        return $this->viewthread_posttop_output();
     }
 }

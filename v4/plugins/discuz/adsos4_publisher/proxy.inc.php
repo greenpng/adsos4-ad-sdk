@@ -1,6 +1,6 @@
 <?php
 /**
- * AdsOS 4.0 Discuz! X3.5 First-Party Strict-TLS Proxy & /ads.txt Endpoint (MIT License).
+ * AdsOS 4.0 Discuz! X3.5 First-Party HMAC-Signed Strict-TLS Proxy & /ads.txt Endpoint (MIT License).
  */
 declare(strict_types=1);
 
@@ -29,8 +29,18 @@ if (empty($cfg['anti_adblock_proxy'])) {
 $path = (string) ($_GET['path'] ?? '');
 $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
 $raw = $method === 'POST' ? (string) file_get_contents('php://input') : '';
-$out = plugin_adsos4_publisher::strictProxy($cfg['display_origin'], $cfg['brand_id'], $method, $path, $raw);
+$out = plugin_adsos4_publisher::strictProxy(
+    $cfg['display_origin'],
+    $cfg['brand_id'],
+    $method,
+    $path,
+    $raw,
+    $cfg['proxy_secret'],
+    $cfg['site_id']
+);
 http_response_code((int) $out['status']);
-header('Content-Type: ' . (str_ends_with($path, '.js') ? 'application/javascript; charset=utf-8' : 'application/json'));
-echo $out['body'];
+if ((int) $out['status'] !== 204) {
+    header('Content-Type: ' . (string) ($out['content_type'] ?? 'application/json'));
+    echo $out['body'];
+}
 exit;

@@ -136,7 +136,7 @@ class AdsosClientTest {
         return MiniHttpServer { _, path, bodyStr ->
             when (path) {
                 "/v1/ad/request" -> onAdRequest(JSONObject(bodyStr))
-                "/v1/events/batch", "/v1/reservations/release" -> 200 to """{"ok":true}"""
+                "/v1/events/batch", "/v1/reservations/release", "/v1/public/ad-feedback", "/v1/public/cmp/receipt" -> 200 to """{"ok":true}"""
                 else -> 404 to """{"error":"not_found"}"""
             }
         }
@@ -201,6 +201,14 @@ class AdsosClientTest {
             assertEquals("/v1/reservations/release", server.calls[3].path)
             assertEquals(decision.requestId, relJson.getString("request_id"))
             assertEquals("asset_load_error", relJson.getString("reason"))
+
+            assertFalse(reqJson.has("brand_id"))
+            val clkStatus = client.trackClick(decision, timeToClickMs = 380L, visibleRatioBps = 8000, pageVisible = true)
+            assertEquals(200, clkStatus)
+            val fbStatus = client.reportAdFeedback(decision, reasonCode = "misleading", action = "report")
+            assertEquals(200, fbStatus)
+            val cmpStatus = client.submitCmpReceipt(siteId = "site_1", consentMode = "tcf_v2", region = "GDPR", gdprApplies = true)
+            assertEquals(200, cmpStatus)
         } finally {
             server.close()
         }

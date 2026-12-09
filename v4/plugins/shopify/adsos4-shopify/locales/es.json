@@ -11,5 +11,10 @@
   "why_this_ad": "Por qué ves este anuncio",
   "do_not_sell": "No vender mi información",
   "ai_disclosure": "Generado por IA",
-  "save_settings": "Guardar configuración"
+  "save_settings": "Guardar configuración",
+  "report_ad": "Reportar anuncio",
+  "mute_ad": "Silenciar anuncio",
+  "feedback_submitted": "Gracias por tu comentario. Anuncio oculto.",
+  "close_ad": "Cerrar anuncio",
+  "skip_ad": "Saltar anuncio"
 }

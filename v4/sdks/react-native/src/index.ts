@@ -1,6 +1,7 @@
 // AdsOS 4.0 React Native host SDK client.
 // Targets 4.0 endpoints: /v1/ad/request, /v1/events/batch, /v1/vast, /v1/vast/event,
-// /v1/reservations/release with signed tracker proofs (rid, exp, sig), consent, lifecycle.
+// /v1/reservations/release, /v1/public/ad-feedback, /v1/public/cmp/receipt with
+// signed tracker proofs (rid, exp, sig), consent, passback rendering, lifecycle.
 
 export interface ConsentSignal {
   region: 'GDPR' | 'GPP' | 'CCPA' | 'PIPL' | 'NONE';
@@ -49,17 +50,25 @@ export interface ComplianceDecision {
   cross_border_consent_required: boolean;
 }
 
-export const COMPLIANCE_I18N_LABELS: Record<string, { adLabel: string; whyThisAd: string; doNotSell: string; aiLabel: string }> = {
-  'zh-CN': { adLabel: '广告', whyThisAd: '为什么看到此广告', doNotSell: '请勿出售个人信息', aiLabel: '由AI生成' },
-  'zh-TW': { adLabel: '廣告', whyThisAd: '為什麼看到此廣告', doNotSell: '請勿出售個人資訊', aiLabel: '由AI生成' },
-  'en': { adLabel: 'Sponsored', whyThisAd: 'Why this ad', doNotSell: 'Do Not Sell My Info', aiLabel: 'AI-generated' },
-  'ja': { adLabel: '広告', whyThisAd: 'この広告について', doNotSell: '個人情報の販売を拒否', aiLabel: 'AI生成' },
-  'ko': { adLabel: '광고', whyThisAd: '이 광고 정보', doNotSell: '개인정보 판매 거부', aiLabel: 'AI 생성' },
-  'es': { adLabel: 'Publicidad', whyThisAd: 'Por qué este anuncio', doNotSell: 'No vender mi información', aiLabel: 'Generado por IA' },
-  'pt': { adLabel: 'Publicidade', whyThisAd: 'Por que este anúncio', doNotSell: 'Não vender minhas informações', aiLabel: 'Gerado por IA' },
-  'ru': { adLabel: 'Реклама', whyThisAd: 'Почему эта реклама', doNotSell: 'Не продавать данные', aiLabel: 'Создано ИИ' },
-  'de': { adLabel: 'Anzeige', whyThisAd: 'Warum diese Anzeige', doNotSell: 'Daten nicht verkaufen', aiLabel: 'KI-generiert' },
-  'fr': { adLabel: 'Publicité', whyThisAd: 'Pourquoi cette publicité', doNotSell: 'Ne pas vendre mes infos', aiLabel: 'Généré par IA' },
+export const COMPLIANCE_I18N_LABELS: Record<string, {
+  adLabel: string;
+  whyThisAd: string;
+  doNotSell: string;
+  aiLabel: string;
+  reportOrMute: string;
+  feedbackSubmitted: string;
+  closeAd: string;
+}> = {
+  'zh-CN': { adLabel: '广告', whyThisAd: '为什么看到此广告', doNotSell: '请勿出售个人信息', aiLabel: '由AI生成', reportOrMute: '举报 / 屏蔽', feedbackSubmitted: '已提交反馈', closeAd: '关闭' },
+  'zh-TW': { adLabel: '廣告', whyThisAd: '為什麼看到此廣告', doNotSell: '請勿出售個人資訊', aiLabel: '由AI生成', reportOrMute: '檢舉 / 屏蔽', feedbackSubmitted: '已提交回饋', closeAd: '關閉' },
+  'en': { adLabel: 'Sponsored', whyThisAd: 'Why this ad', doNotSell: 'Do Not Sell My Info', aiLabel: 'AI-generated', reportOrMute: 'Report / Mute', feedbackSubmitted: 'Feedback submitted', closeAd: 'Close' },
+  'ja': { adLabel: '広告', whyThisAd: 'この広告について', doNotSell: '個人情報の販売を拒否', aiLabel: 'AI生成', reportOrMute: '報告 / 非表示', feedbackSubmitted: '送信しました', closeAd: '閉じる' },
+  'ko': { adLabel: '광고', whyThisAd: '이 광고 정보', doNotSell: '개인정보 판매 거부', aiLabel: 'AI 생성', reportOrMute: '신고 / 숨기기', feedbackSubmitted: '제출됨', closeAd: '닫기' },
+  'es': { adLabel: 'Publicidad', whyThisAd: 'Por qué este anuncio', doNotSell: 'No vender mi información', aiLabel: 'Generado por IA', reportOrMute: 'Reportar / Silenciar', feedbackSubmitted: 'Enviado', closeAd: 'Cerrar' },
+  'pt': { adLabel: 'Publicidade', whyThisAd: 'Por que este anúncio', doNotSell: 'Não vender minhas informações', aiLabel: 'Gerado por IA', reportOrMute: 'Denunciar / Silenciar', feedbackSubmitted: 'Enviado', closeAd: 'Fechar' },
+  'ru': { adLabel: 'Реклама', whyThisAd: 'Почему эта реклама', doNotSell: 'Не продавать данные', aiLabel: 'Создано ИИ', reportOrMute: 'Пожаловаться / Скрыть', feedbackSubmitted: 'Отправлено', closeAd: 'Закрыть' },
+  'de': { adLabel: 'Anzeige', whyThisAd: 'Warum diese Anzeige', doNotSell: 'Daten nicht verkaufen', aiLabel: 'KI-generiert', reportOrMute: 'Melden / Stummschalten', feedbackSubmitted: 'Gesendet', closeAd: 'Schließen' },
+  'fr': { adLabel: 'Publicité', whyThisAd: 'Pourquoi cette publicité', doNotSell: 'Ne pas vendre mes infos', aiLabel: 'Généré par IA', reportOrMute: 'Signaler / Masquer', feedbackSubmitted: 'Envoyé', closeAd: 'Fermer' },
 };
 
 export interface AdRequestInput {
@@ -88,10 +97,21 @@ export interface Decision {
   html?: string;
   imageUrl?: string;
   title?: string;
+  passback?: boolean;
+  passbackHtml?: string;
+  passback_html?: string;
+  reason?: string;
   trackers: { impression: string; viewability: string; click: string };
   landingUrl?: string;
   deepLinkUrl?: string;
   compliance?: ComplianceDecision;
+}
+
+export function sanitizePassbackHtml(html: string): string {
+  return String(html || '')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(javascript|vbscript)\s*:/gi, 'about:blank#');
 }
 
 export function computeRectVisibilityBps(
@@ -120,6 +140,10 @@ export interface AdsosRnConfig {
   now?: () => number;
 }
 
+function resolveBrandId(cfg: AdsosRnConfig, override?: string): string {
+  return String(override ?? cfg.brandId ?? '').trim();
+}
+
 export function parseTrackerProof(trackerUrl: string): { rid: string; exp: string; sig: string } {
   const u = new URL(trackerUrl, 'https://adsos.invalid');
   return {
@@ -129,36 +153,60 @@ export function parseTrackerProof(trackerUrl: string): { rid: string; exp: strin
   };
 }
 
-export async function requestAd(cfg: AdsosRnConfig, input: AdRequestInput): Promise<{ filled: boolean; decision?: Decision }> {
+export async function requestAd(
+  cfg: AdsosRnConfig,
+  input: AdRequestInput,
+): Promise<{ filled: boolean; passback?: boolean; passbackHtml?: string; reason?: string; decision?: Decision }> {
   const now = (cfg.now ?? Date.now)();
   const base = cfg.endpoint.replace(/\/$/, '');
+  const brand = resolveBrandId(cfg, input.brandId);
   const requestId = `${cfg.requestIdPrefix ?? 'rn'}_${now.toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
+  };
+  if (brand) headers['X-AdsOS-Brand-ID'] = brand;
+  const payload: Record<string, unknown> = {
+    requestId,
+    siteId: input.siteId,
+    zoneId: input.zoneId,
+    publisherId: input.publisherId,
+    userKey: input.userKey,
+    sessionId: input.sessionId,
+    device: { os: 'react-native', ...input.device },
+    geo: input.geo ?? {},
+    consent: {
+      ...input.consent,
+      gppSid: Array.isArray(input.consent.gppSid) ? input.consent.gppSid.join(',') : input.consent.gppSid,
+    },
+    keywords: input.keywords,
+  };
+  if (brand) payload.brand_id = brand;
   const resp = await cfg.fetchImpl(`${base}/v1/ad/request`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-AdsOS-Brand-ID': input.brandId ?? cfg.brandId ?? 'br_default',
-    },
-    body: JSON.stringify({
-      requestId,
-      brand_id: input.brandId ?? cfg.brandId ?? 'br_default',
-      siteId: input.siteId,
-      zoneId: input.zoneId,
-      publisherId: input.publisherId,
-      userKey: input.userKey,
-      sessionId: input.sessionId,
-      device: { os: 'react-native', ...input.device },
-      geo: input.geo ?? {},
-      consent: {
-        ...input.consent,
-        gppSid: Array.isArray(input.consent.gppSid) ? input.consent.gppSid.join(',') : input.consent.gppSid,
-      },
-      keywords: input.keywords,
-    }),
+    headers,
+    body: JSON.stringify(payload),
   });
   if (resp.status === 204) return { filled: false };
   if (resp.status !== 200) throw new Error(`ad request failed: HTTP ${resp.status}`);
-  const body = (await resp.json()) as { decision?: Decision };
+  const body = (await resp.json()) as {
+    fill?: boolean;
+    passback?: boolean;
+    passback_html?: string;
+    reason?: string;
+    decision?: Decision;
+  };
+  const rawPb = body.passback_html || body.decision?.passbackHtml || body.decision?.passback_html || '';
+  const isPassback = Boolean(body.passback || body.decision?.passback || (body.fill === false && rawPb));
+  if (isPassback) {
+    return {
+      filled: false,
+      passback: true,
+      passbackHtml: sanitizePassbackHtml(rawPb),
+      reason: body.reason || body.decision?.reason || 'no_fill',
+      decision: body.decision,
+    };
+  }
   if (!body.decision || !body.decision.trackers?.click) {
     throw new Error('malformed decision');
   }
@@ -167,9 +215,12 @@ export async function requestAd(cfg: AdsosRnConfig, input: AdRequestInput): Prom
 
 export async function postEventsBatch(cfg: AdsosRnConfig, events: Array<Record<string, unknown>>): Promise<number> {
   const base = cfg.endpoint.replace(/\/$/, '');
+  const brand = resolveBrandId(cfg);
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (brand) headers['X-AdsOS-Brand-ID'] = brand;
   const resp = await cfg.fetchImpl(`${base}/v1/events/batch`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ events }),
   });
   return resp.status;
@@ -178,21 +229,28 @@ export async function postEventsBatch(cfg: AdsosRnConfig, events: Array<Record<s
 export function buildVastUrl(cfg: AdsosRnConfig, siteId: string, zoneId: string, placement = 'in_stream'): string {
   const base = cfg.endpoint.replace(/\/$/, '');
   const q = new URLSearchParams({ site: siteId, zone: zoneId, placement });
+  const brand = resolveBrandId(cfg);
+  if (brand) q.set('brand_id', brand);
   return `${base}/v1/vast?${q.toString()}`;
 }
 
 export async function releaseOnNoRender(cfg: AdsosRnConfig, decision: Decision, reason = 'no_render'): Promise<number> {
+  if (decision.passback) return 204;
   const base = cfg.endpoint.replace(/\/$/, '');
   const proof = parseTrackerProof(decision.trackers.impression);
+  const brand = resolveBrandId(cfg);
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (brand) headers['X-AdsOS-Brand-ID'] = brand;
   const resp = await cfg.fetchImpl(`${base}/v1/reservations/release`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ request_id: proof.rid, exp: proof.exp, sig: proof.sig, reason }),
   });
   return resp.status;
 }
 
 export async function trackImpression(cfg: AdsosRnConfig, decision: Decision, rendered = true): Promise<number> {
+  if (decision.passback) return 204;
   const proof = parseTrackerProof(decision.trackers.impression);
   return postEventsBatch(cfg, [
     {
@@ -212,6 +270,7 @@ export async function trackViewability(
   continuousVisibleMs: number,
   pageVisible = true,
 ): Promise<number> {
+  if (decision.passback) return 204;
   const proof = parseTrackerProof(decision.trackers.viewability);
   return postEventsBatch(cfg, [
     {
@@ -232,6 +291,7 @@ export async function trackClick(
   decision: Decision,
   opts?: { visibleRatioBps?: number; timeToClickMs?: number; pageVisible?: boolean },
 ): Promise<number> {
+  if (decision.passback) return 204;
   const proof = parseTrackerProof(decision.trackers.click);
   return postEventsBatch(cfg, [
     {
@@ -244,6 +304,94 @@ export async function trackClick(
       page_visible: opts?.pageVisible ?? true,
     },
   ]);
+}
+
+export async function reportAdFeedback(
+  cfg: AdsosRnConfig,
+  input: {
+    decision?: Decision | null;
+    brandId?: string;
+    reasonCode?: 'offensive' | 'misleading' | 'irrelevant' | 'repetitive' | 'malware' | 'illegal' | 'other';
+    action?: 'report' | 'mute';
+    comment?: string;
+    pageUrl?: string;
+    userKey?: string;
+    siteId?: string;
+    zoneId?: string;
+    publisherId?: string;
+  },
+): Promise<{ status: number; body: Record<string, unknown> | null }> {
+  const base = cfg.endpoint.replace(/\/$/, '');
+  const brand = resolveBrandId(cfg, input.brandId);
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (brand) headers['X-AdsOS-Brand-ID'] = brand;
+  const payload: Record<string, unknown> = {
+    request_id: input.decision?.requestId || '',
+    campaign_id: input.decision?.campaignId || '',
+    creative_id: input.decision?.creativeId || '',
+    site_id: input.siteId || '',
+    zone_id: input.zoneId || '',
+    publisher_id: input.publisherId || '',
+    reason_code: input.reasonCode || 'misleading',
+    action: input.action || 'report',
+    comment: input.comment || '',
+    page_url: input.pageUrl || '',
+    user_key: input.userKey || '',
+  };
+  if (brand) payload.brand_id = brand;
+  const resp = await cfg.fetchImpl(`${base}/v1/public/ad-feedback`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const body = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+  return { status: resp.status, body };
+}
+
+export async function submitCmpReceipt(
+  cfg: AdsosRnConfig,
+  input: {
+    brandId?: string;
+    receiptId?: string;
+    siteId: string;
+    zoneId?: string;
+    userKey?: string;
+    cmpVendor?: string;
+    consentMode: string;
+    region?: string;
+    gdprApplies?: boolean;
+    tcfString?: string;
+    usPrivacy?: string;
+    gppString?: string;
+    purposes?: Record<string, unknown>;
+  },
+): Promise<{ status: number; body: Record<string, unknown> | null }> {
+  const base = cfg.endpoint.replace(/\/$/, '');
+  const brand = resolveBrandId(cfg, input.brandId);
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (brand) headers['X-AdsOS-Brand-ID'] = brand;
+  const payload: Record<string, unknown> = {
+    receipt_id: input.receiptId || '',
+    site_id: input.siteId,
+    zone_id: input.zoneId || '',
+    user_key: input.userKey || '',
+    cmp_vendor: input.cmpVendor || '',
+    consent_mode: input.consentMode,
+    region: input.region || 'NONE',
+    gdpr_applies: Boolean(input.gdprApplies),
+    tcf_string: input.tcfString || '',
+    us_privacy: input.usPrivacy || '',
+    gpp_string: input.gppString || '',
+    purposes: input.purposes || {},
+  };
+  if (brand) payload.brand_id = brand;
+  const resp = await cfg.fetchImpl(`${base}/v1/public/cmp/receipt`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const body = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+  return { status: resp.status, body };
 }
 
 export function resolveSafeLanding(decision: Decision): string | null {

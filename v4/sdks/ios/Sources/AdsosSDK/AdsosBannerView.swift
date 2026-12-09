@@ -3,19 +3,23 @@ import UIKit
 import WebKit
 
 /// AdsOS 4.0 iOS lifecycle-aware banner container view.
-/// Renders ad creatives inside a sandboxed WKWebView, gates impression emission on
-/// navigation finish (calling releaseOnNoRender on navigation error), measures real
-/// window-rect intersection across foreground ticks, validates click landing targets
-/// fail-closed, and releases unrendered holds via /v1/reservations/release on teardown.
+/// Renders ad creatives inside a sandboxed WKWebView (or sanitized passback HTML with zero
+/// billing beacons), gates impression emission on navigation finish (calling releaseOnNoRender
+/// on navigation error), measures real window-rect intersection across foreground ticks,
+/// tracks real clicks + safe landing URLs, exposes Ad / Why this ad / Do Not Sell /
+/// Report-Mute / Close controls, and releases unrendered holds via /v1/reservations/release.
 public final class AdsosBannerView: UIView, WKNavigationDelegate {
     private let client: AdsosClient
     private let webView: WKWebView
     private var activeDecision: AdsosClient.Decision?
+    private var activeInput: AdsosClient.AdInput?
     private var rendered = false
     private var renderFailed = false
+    private var passbackActive = false
     private var foreground = true
     private var anchored = false
     private var continuousVisibleMs: Int64 = 0
+    private var renderedAt: Date?
     private var lastTickAt: Date?
     private var viewabilityTimer: Timer?
     private var observers: [NSObjectProtocol] = []
@@ -23,15 +27,19 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
     private let adLabel = UILabel()
     private let aiLabel = UILabel()
     private let whyThisAdButton = UIButton(type: .system)
-    private let doNotSellLabel = UILabel()
+    private let doNotSellButton = UIButton(type: .system)
+    private let reportButton = UIButton(type: .system)
     private let closeButton = UIButton(type: .system)
     public var locale: String = "en"
 
     public var onFilled: ((AdsosClient.Decision) -> Void)?
+    public var onPassback: ((String) -> Void)?
     public var onNoFill: (() -> Void)?
     public var onError: ((Error) -> Void)?
     public var onOpenURL: ((URL) -> Void)?
     public var onWhyThisAd: ((URL) -> Void)?
+    public var onDoNotSell: ((AdsosClient.Decision) -> Void)?
+    public var onReportFeedback: ((AdsosClient.Decision, String, String) -> Void)?
     public var onClose: (() -> Void)?
 
     public init(client: AdsosClient, frame: CGRect = .zero) {
@@ -43,6 +51,8 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
         self.webView.navigationDelegate = self
         self.webView.scrollView.isScrollEnabled = false
         self.webView.translatesAutoresizingMaskIntoConstraints = false
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleCreativeTap))
+        self.webView.addGestureRecognizer(tap)
         addSubview(self.webView)
         NSLayoutConstraint.activate([
             webView.topAnchor.constraint(equalTo: topAnchor),
@@ -69,7 +79,7 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
         foreground = true
         client.onForeground()
         lastTickAt = Date()
-        if rendered, !renderFailed, let decision = activeDecision, viewabilityTimer == nil {
+        if rendered, !renderFailed, !passbackActive, let decision = activeDecision, viewabilityTimer == nil {
             startViewabilityObserver(decision)
         }
     }
@@ -83,10 +93,13 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
     }
 
     public func load(_ input: AdsosClient.AdInput) {
+        activeInput = input
         rendered = false
         renderFailed = false
+        passbackActive = false
         anchored = false
         continuousVisibleMs = 0
+        renderedAt = nil
         viewabilityTimer?.invalidate()
         viewabilityTimer = nil
         Task { [weak self] in
@@ -98,6 +111,12 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
                     case .noFill:
                         self.activeDecision = nil
                         self.onNoFill?()
+                    case .passback(let html, _, _, _):
+                        self.activeDecision = nil
+                        self.passbackActive = true
+                        self.complianceBar.isHidden = true
+                        self.renderPassbackHTML(html)
+                        self.onPassback?(html)
                     case .filled(let decision):
                         self.activeDecision = decision
                         self.renderDecision(decision)
@@ -127,12 +146,18 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
         adLabel.textColor = .white
         aiLabel.font = UIFont.systemFont(ofSize: 10)
         aiLabel.textColor = .lightGray
-        doNotSellLabel.font = UIFont.systemFont(ofSize: 10)
-        doNotSellLabel.textColor = .lightGray
 
         whyThisAdButton.titleLabel?.font = UIFont.systemFont(ofSize: 10)
         whyThisAdButton.setTitleColor(.cyan, for: .normal)
         whyThisAdButton.addTarget(self, action: #selector(handleWhyThisAdTap), for: .touchUpInside)
+
+        doNotSellButton.titleLabel?.font = UIFont.systemFont(ofSize: 10)
+        doNotSellButton.setTitleColor(.lightGray, for: .normal)
+        doNotSellButton.addTarget(self, action: #selector(handleDoNotSellTap), for: .touchUpInside)
+
+        reportButton.titleLabel?.font = UIFont.systemFont(ofSize: 10)
+        reportButton.setTitleColor(.lightGray, for: .normal)
+        reportButton.addTarget(self, action: #selector(handleReportTap), for: .touchUpInside)
 
         closeButton.setTitle("×", for: .normal)
         closeButton.titleLabel?.font = UIFont.systemFont(ofSize: 12, weight: .bold)
@@ -143,7 +168,8 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
         complianceBar.addArrangedSubview(adLabel)
         complianceBar.addArrangedSubview(aiLabel)
         complianceBar.addArrangedSubview(whyThisAdButton)
-        complianceBar.addArrangedSubview(doNotSellLabel)
+        complianceBar.addArrangedSubview(doNotSellButton)
+        complianceBar.addArrangedSubview(reportButton)
         complianceBar.addArrangedSubview(closeButton)
         addSubview(complianceBar)
         NSLayoutConstraint.activate([
@@ -153,31 +179,31 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
     }
 
     private func applyComplianceUI(_ decision: AdsosClient.Decision) {
-        guard let comp = decision.compliance else {
-            complianceBar.isHidden = true
-            return
-        }
         let pack = AdsosClient.complianceI18nLabels[locale] ?? AdsosClient.complianceI18nLabels["en"]!
-        let showAd = (comp.ad_label_required ?? false) || !(comp.ad_label_text ?? "").isEmpty
+        let comp = decision.compliance
+        let showAd = (comp?.ad_label_required ?? false) || !(comp?.ad_label_text ?? "").isEmpty
         adLabel.isHidden = !showAd
-        adLabel.text = (comp.ad_label_text?.isEmpty == false) ? comp.ad_label_text : pack["adLabel"]
+        adLabel.text = (comp?.ad_label_text?.isEmpty == false) ? comp?.ad_label_text : pack["adLabel"]
 
-        let showAI = comp.ai_generated ?? false
+        let showAI = comp?.ai_generated ?? false
         aiLabel.isHidden = !showAI
-        aiLabel.text = (comp.ai_disclosure_text?.isEmpty == false) ? comp.ai_disclosure_text : pack["aiLabel"]
+        aiLabel.text = (comp?.ai_disclosure_text?.isEmpty == false) ? comp?.ai_disclosure_text : pack["aiLabel"]
 
-        let showWhy = (comp.why_this_ad_required ?? false) && !(comp.why_this_ad_url ?? "").isEmpty
+        let showWhy = (comp?.why_this_ad_required ?? false) && !(comp?.why_this_ad_url ?? "").isEmpty
         whyThisAdButton.isHidden = !showWhy
         whyThisAdButton.setTitle(pack["whyThisAd"] ?? "Why this ad", for: .normal)
 
-        let showDNS = comp.do_not_sell_link ?? false
-        doNotSellLabel.isHidden = !showDNS
-        doNotSellLabel.text = pack["doNotSell"]
+        let showDNS = comp?.do_not_sell_link ?? false
+        doNotSellButton.isHidden = !showDNS
+        doNotSellButton.setTitle(pack["doNotSell"] ?? "Do Not Sell My Info", for: .normal)
 
-        let showClose = comp.one_click_close_required ?? false
+        reportButton.isHidden = false
+        reportButton.setTitle(pack["reportOrMute"] ?? "Report / Mute", for: .normal)
+
+        let showClose = comp?.one_click_close_required ?? false
         closeButton.isHidden = !showClose
 
-        complianceBar.isHidden = adLabel.isHidden && aiLabel.isHidden && whyThisAdButton.isHidden && doNotSellLabel.isHidden && closeButton.isHidden
+        complianceBar.isHidden = false
     }
 
     @objc private func handleWhyThisAdTap() {
@@ -187,9 +213,39 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
         onWhyThisAd?(url)
     }
 
+    @objc private func handleDoNotSellTap() {
+        guard let decision = activeDecision else { return }
+        onDoNotSell?(decision)
+    }
+
+    @objc private func handleReportTap() {
+        submitAdFeedback(reasonCode: "misleading", action: "report")
+    }
+
+    public func submitAdFeedback(reasonCode: String = "misleading", action: String = "report", comment: String = "") {
+        guard let decision = activeDecision else { return }
+        let inp = activeInput
+        isHidden = true
+        viewabilityTimer?.invalidate()
+        viewabilityTimer = nil
+        Task { [client] in
+            _ = try? await client.reportAdFeedback(
+                decision: decision,
+                reasonCode: reasonCode,
+                action: action,
+                comment: comment,
+                userKey: inp?.userKey ?? "",
+                siteId: inp?.siteId ?? "",
+                zoneId: inp?.zoneId ?? "",
+                publisherId: inp?.publisherId ?? ""
+            )
+        }
+        onReportFeedback?(decision, reasonCode, action)
+    }
+
     @objc private func handleCloseTap() {
         isHidden = true
-        if let decision = activeDecision, !rendered, !renderFailed {
+        if let decision = activeDecision, !rendered, !renderFailed, !passbackActive {
             Task { [client] in
                 _ = try? await client.releaseOnNoRender(decision, reason: "user_closed")
             }
@@ -197,9 +253,31 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
         onClose?()
     }
 
+    @objc private func handleCreativeTap() {
+        guard !passbackActive, let decision = activeDecision else { return }
+        let ratio = computeVisibleRatioBps()
+        let elapsedMs: Int64 = renderedAt.map { Int64(max(0, Date().timeIntervalSince($0) * 1000.0)) } ?? 0
+        let fg = foreground
+        Task { [client] in
+            _ = try? await client.trackClick(decision, timeToClickMs: elapsedMs, visibleRatioBps: ratio, pageVisible: fg)
+        }
+        if let safeURL = client.resolveSafeLanding(decision) {
+            onOpenURL?(safeURL)
+        }
+    }
+
+    private func renderPassbackHTML(_ html: String) {
+        let safeDoc = """
+        <!DOCTYPE html><html><head><meta charset="utf-8">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'">
+        <style>html,body{margin:0;padding:0;overflow:hidden}</style></head><body>\(html)</body></html>
+        """
+        webView.loadHTMLString(safeDoc, baseURL: nil)
+    }
+
     private func renderDecision(_ decision: AdsosClient.Decision) {
         applyComplianceUI(decision)
-        let html = decision.html ?? ""
+        let html = decision.html ?? (decision.imageUrl.map { "<img src=\"\($0)\" style=\"width:100%;height:100%;object-fit:contain;display:block\"/>" } ?? "")
         let safeDoc = """
         <!DOCTYPE html><html><head><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'">
@@ -221,8 +299,9 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard let decision = activeDecision, !rendered, !renderFailed else { return }
+        guard !passbackActive, let decision = activeDecision, !rendered, !renderFailed else { return }
         rendered = true
+        renderedAt = Date()
         Task { [weak self] in
             guard let self else { return }
             _ = try? await self.client.trackImpression(decision, rendered: true)
@@ -239,7 +318,7 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
     }
 
     private func handleAssetLoadFailure(_ error: Error) {
-        guard !renderFailed, !rendered, let decision = activeDecision else { return }
+        guard !passbackActive, !renderFailed, !rendered, let decision = activeDecision else { return }
         renderFailed = true
         viewabilityTimer?.invalidate()
         viewabilityTimer = nil
@@ -290,16 +369,14 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
             decisionHandler(.allow)
             return
         }
-        if let decision = activeDecision, let safeURL = client.resolveSafeLanding(decision) {
-            onOpenURL?(safeURL)
-        }
+        handleCreativeTap()
         decisionHandler(.cancel)
     }
 
     public func destroy() {
         viewabilityTimer?.invalidate()
         viewabilityTimer = nil
-        if let decision = activeDecision, !rendered {
+        if let decision = activeDecision, !rendered, !passbackActive {
             Task { [client] in
                 _ = try? await client.releaseOnNoRender(decision, reason: "view_destroyed")
             }

@@ -9,8 +9,12 @@ adsos4:
     default: ""
     client: true
   adsos4_brand_id:
-    default: "br_default"
+    default: ""
     client: true
+  adsos4_proxy_secret:
+    default: ""
+    client: false
+    secret: true
   adsos4_site_id:
     default: ""
     client: true
@@ -19,6 +23,12 @@ adsos4:
     client: true
   adsos4_zone_id:
     default: ""
+    client: true
+  adsos4_placements:
+    default: "above-main-container|topic-above-posts"
+    client: true
+  adsos4_format:
+    default: "banner"
     client: true
   adsos4_cmp_enabled:
     default: true

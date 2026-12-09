@@ -14,7 +14,12 @@
       "why_this_ad": "为什么看到此广告",
       "do_not_sell": "请勿出售我的个人信息",
       "ai_disclosure": "由AI生成",
-      "save_settings": "保存设置"
+      "save_settings": "保存设置",
+      "report_ad": "举报广告",
+      "mute_ad": "不再显示此广告",
+      "feedback_submitted": "感谢您的反馈，已隐藏此广告",
+      "close_ad": "关闭广告",
+      "skip_ad": "跳过广告"
     },
     "zh-TW": {
       "plugin_title": "AdsOS 4 發行商廣告與合規外掛",
@@ -29,7 +34,12 @@
       "why_this_ad": "為什麼看到此廣告",
       "do_not_sell": "請勿出售我的個人資訊",
       "ai_disclosure": "由AI生成",
-      "save_settings": "儲存設定"
+      "save_settings": "儲存設定",
+      "report_ad": "檢舉廣告",
+      "mute_ad": "不再顯示此廣告",
+      "feedback_submitted": "感謝您的回饋，已隱藏此廣告",
+      "close_ad": "關閉廣告",
+      "skip_ad": "略過廣告"
     },
     "en": {
       "plugin_title": "AdsOS 4 Publisher Ads & Compliance",
@@ -44,7 +54,12 @@
       "why_this_ad": "Why this ad",
       "do_not_sell": "Do Not Sell My Info",
       "ai_disclosure": "AI-generated",
-      "save_settings": "Save Settings"
+      "save_settings": "Save Settings",
+      "report_ad": "Report Ad",
+      "mute_ad": "Mute Ad",
+      "feedback_submitted": "Feedback received. Ad hidden.",
+      "close_ad": "Close ad",
+      "skip_ad": "Skip Ad"
     },
     "ja": {
       "plugin_title": "AdsOS 4 パブリッシャー広告・コンプライアンス",
@@ -59,7 +74,12 @@
       "why_this_ad": "この広告が表示される理由",
       "do_not_sell": "個人情報の販売を拒否",
       "ai_disclosure": "AI生成",
-      "save_settings": "設定を保存"
+      "save_settings": "設定を保存",
+      "report_ad": "広告を報告",
+      "mute_ad": "この広告を非表示",
+      "feedback_submitted": "ご報告ありがとうございます。広告を非表示にしました。",
+      "close_ad": "広告を閉じる",
+      "skip_ad": "広告をスキップ"
     },
     "ko": {
       "plugin_title": "AdsOS 4 퍼블리셔 광고 및 규정 준수",
@@ -74,7 +94,12 @@
       "why_this_ad": "이 광고가 표시되는 이유",
       "do_not_sell": "개인정보 판매 거부",
       "ai_disclosure": "AI 생성",
-      "save_settings": "설정 저장"
+      "save_settings": "설정 저장",
+      "report_ad": "광고 신고",
+      "mute_ad": "광고 숨기기",
+      "feedback_submitted": "신고가 접수되어 광고를 숨겼습니다.",
+      "close_ad": "광고 닫기",
+      "skip_ad": "광고 건너뛰기"
     },
     "es": {
       "plugin_title": "AdsOS 4 Publicidad y Cumplimiento",
@@ -89,7 +114,12 @@
       "why_this_ad": "Por qué ves este anuncio",
       "do_not_sell": "No vender mi información",
       "ai_disclosure": "Generado por IA",
-      "save_settings": "Guardar configuración"
+      "save_settings": "Guardar configuración",
+      "report_ad": "Reportar anuncio",
+      "mute_ad": "Silenciar anuncio",
+      "feedback_submitted": "Gracias por tu comentario. Anuncio oculto.",
+      "close_ad": "Cerrar anuncio",
+      "skip_ad": "Saltar anuncio"
     },
     "pt": {
       "plugin_title": "AdsOS 4 Publicidade e Conformidade",
@@ -104,7 +134,12 @@
       "why_this_ad": "Por que este anúncio",
       "do_not_sell": "Não vender minhas informações",
       "ai_disclosure": "Gerado por IA",
-      "save_settings": "Salvar configurações"
+      "save_settings": "Salvar configurações",
+      "report_ad": "Denunciar anúncio",
+      "mute_ad": "Silenciar anúncio",
+      "feedback_submitted": "Obrigado pelo feedback. Anúncio ocultado.",
+      "close_ad": "Fechar anúncio",
+      "skip_ad": "Pular anúncio"
     },
     "ru": {
       "plugin_title": "AdsOS 4 Реклама и соответствие требованиям",
@@ -119,7 +154,12 @@
       "why_this_ad": "Почему вы видите это объявление",
       "do_not_sell": "Не продавать мои данные",
       "ai_disclosure": "Создано ИИ",
-      "save_settings": "Сохранить настройки"
+      "save_settings": "Сохранить настройки",
+      "report_ad": "Пожаловаться",
+      "mute_ad": "Скрыть объявление",
+      "feedback_submitted": "Отзыв отправлен. Объявление скрыто.",
+      "close_ad": "Закрыть рекламу",
+      "skip_ad": "Пропустить"
     },
     "de": {
       "plugin_title": "AdsOS 4 Publisher-Werbung & Compliance",
@@ -134,7 +174,12 @@
       "why_this_ad": "Warum diese Anzeige",
       "do_not_sell": "Meine Daten nicht verkaufen",
       "ai_disclosure": "KI-generiert",
-      "save_settings": "Einstellungen speichern"
+      "save_settings": "Einstellungen speichern",
+      "report_ad": "Anzeige melden",
+      "mute_ad": "Anzeige stummschalten",
+      "feedback_submitted": "Feedback erhalten. Anzeige ausgeblendet.",
+      "close_ad": "Anzeige schließen",
+      "skip_ad": "Anzeige überspringen"
     },
     "fr": {
       "plugin_title": "AdsOS 4 Publicité Éditeur & Conformité",
@@ -149,7 +194,12 @@
       "why_this_ad": "Pourquoi cette annonce",
       "do_not_sell": "Ne pas vendre mes informations",
       "ai_disclosure": "Généré par IA",
-      "save_settings": "Enregistrer les paramètres"
+      "save_settings": "Enregistrer les paramètres",
+      "report_ad": "Signaler",
+      "mute_ad": "Masquer l'annonce",
+      "feedback_submitted": "Merci pour votre retour. Annonce masquée.",
+      "close_ad": "Fermer l'annonce",
+      "skip_ad": "Ignorer l'annonce"
     }
   }
 }

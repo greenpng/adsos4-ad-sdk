@@ -1,6 +1,6 @@
 <?php
 /**
- * AdsOS 4.0 Typecho Action Handler — Strict-TLS First-Party Proxy & /ads.txt Sync (MIT License).
+ * AdsOS 4.0 Typecho Action Handler — HMAC-Signed Strict-TLS First-Party Proxy & /ads.txt Sync (MIT License).
  */
 declare(strict_types=1);
 
@@ -44,9 +44,19 @@ class Action extends Widget implements ActionInterface
         $path = (string) $this->request->get('path', '');
         $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
         $raw = $method === 'POST' ? (string) file_get_contents('php://input') : '';
-        $out = Plugin::strictProxy($cfg['display_origin'], $cfg['brand_id'], $method, $path, $raw);
+        $out = Plugin::strictProxy(
+            $cfg['display_origin'],
+            $cfg['brand_id'],
+            $method,
+            $path,
+            $raw,
+            $cfg['proxy_secret'],
+            $cfg['site_id']
+        );
         $this->response->setStatus((int) $out['status']);
-        $this->response->setContentType(str_ends_with($path, '.js') ? 'application/javascript; charset=utf-8' : 'application/json');
-        echo $out['body'];
+        if ((int) $out['status'] !== 204) {
+            $this->response->setContentType((string) ($out['content_type'] ?? 'application/json'));
+            echo $out['body'];
+        }
     }
 }

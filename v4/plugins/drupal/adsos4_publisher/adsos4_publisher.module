@@ -5,13 +5,28 @@
  */
 declare(strict_types=1);
 
+function adsos4_publisher_bundled_config(): array {
+  $file = __DIR__ . '/adsos4-config.json';
+  if (!is_file($file)) {
+    return [];
+  }
+  $parsed = json_decode((string) file_get_contents($file), TRUE);
+  return is_array($parsed) ? $parsed : [];
+}
+
 function adsos4_publisher_get_settings(): array {
   $cfg = \Drupal::config('adsos4_publisher.settings');
   $defaultZone = (string) ($cfg->get('default_zone_id') ?: $cfg->get('zone_id') ?: '');
   $cmpEnabled = $cfg->get('cmp_enabled') !== NULL ? (bool) $cfg->get('cmp_enabled') : TRUE;
   $antiAdblock = $cfg->get('anti_adblock_proxy') !== NULL ? (bool) $cfg->get('anti_adblock_proxy') : TRUE;
+  $proxySecret = (string) ($cfg->get('proxy_secret') ?: '');
+  if ($proxySecret === '') {
+    $bundled = adsos4_publisher_bundled_config();
+    $proxySecret = (string) ($bundled['proxy_secret'] ?? '');
+  }
   return [
-    'brand_id' => (string) ($cfg->get('brand_id') ?: 'br_default'),
+    'brand_id' => (string) ($cfg->get('brand_id') ?: ''),
+    'proxy_secret' => $proxySecret,
     'site_id' => (string) ($cfg->get('site_id') ?: ''),
     'default_zone_id' => $defaultZone,
     'display_origin' => rtrim((string) ($cfg->get('display_origin') ?: ''), '/'),
@@ -30,18 +45,22 @@ function adsos4_publisher_page_attachments(array &$attachments): void {
   if ($origin === '' || $zoneId === '') {
     return;
   }
+  $base = $cfg['anti_adblock_proxy'] ? '/adsos4/proxy' : $origin;
+  $attrs = [
+    'async' => TRUE,
+    'src' => $base . '/sdk/adsos4-universal.js',
+    'data-site' => $cfg['site_id'],
+    'data-zone' => $zoneId,
+    'data-cmp' => $cfg['cmp_mode'],
+    'data-locale' => $cfg['locale'],
+  ];
+  if ($cfg['brand_id'] !== '') {
+    $attrs['data-brand'] = $cfg['brand_id'];
+  }
   $attachments['#attached']['html_head'][] = [
     [
       '#tag' => 'script',
-      '#attributes' => [
-        'async' => TRUE,
-        'src' => $origin . '/sdk/adsos4-universal.js',
-        'data-brand' => $cfg['brand_id'],
-        'data-site' => $cfg['site_id'],
-        'data-zone' => $zoneId,
-        'data-cmp' => $cfg['cmp_mode'],
-        'data-locale' => $cfg['locale'],
-      ],
+      '#attributes' => $attrs,
     ],
     'adsos4_universal',
   ];

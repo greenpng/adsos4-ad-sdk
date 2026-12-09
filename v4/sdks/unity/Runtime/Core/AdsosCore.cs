@@ -1,14 +1,16 @@
 using System;
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Adsos.Sdk.Core
 {
     /// <summary>
     /// AdsOS 4.0 Unity pure engine-free SDK core.
     /// Targets 4.0 endpoints: /v1/ad/request, /v1/events/batch, /v1/vast, /v1/vast/event,
-    /// /v1/reservations/release with server-signed tracker proofs (rid, exp, sig),
-    /// strict consent propagation, and guarded deep-link fallback.
+    /// /v1/reservations/release, /v1/public/ad-feedback, /v1/public/cmp/receipt with
+    /// server-signed tracker proofs (rid, exp, sig), strict consent propagation,
+    /// passback sanitization, and guarded deep-link fallback.
     /// </summary>
     public static class AdsosCore
     {
@@ -18,8 +20,23 @@ namespace Adsos.Sdk.Core
         public const string PathVmap = "/v1/vmap";
         public const string PathVastEvent = "/v1/vast/event";
         public const string PathReservationRelease = "/v1/reservations/release";
+        public const string PathAdFeedback = "/v1/public/ad-feedback";
+        public const string PathCmpReceipt = "/v1/public/cmp/receipt";
         public const string PathAttestationChallenge = "/v1/attestation/challenge";
         public const string PathAttestationVerify = "/v1/attestation/verify";
+
+        private static readonly Regex ScriptTagRegex = new Regex("<script\\b[^>]*>[\\s\\S]*?</script>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex InlineHandlerRegex = new Regex("\\s+on[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex UnsafeUriRegex = new Regex("(javascript|vbscript)\\s*:", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        public static string SanitizePassbackHtml(string rawHtml)
+        {
+            if (string.IsNullOrEmpty(rawHtml)) return "";
+            var s = ScriptTagRegex.Replace(rawHtml, "");
+            s = InlineHandlerRegex.Replace(s, "");
+            s = UnsafeUriRegex.Replace(s, "about:blank#");
+            return s;
+        }
 
         public static string BuildConsentJson(ConsentData c)
         {
@@ -56,11 +73,13 @@ namespace Adsos.Sdk.Core
             string requestId, string siteId, string zoneId, string publisherId,
             string deviceType, string language, int? screenWidth, int? screenHeight,
             string geoCountry, ConsentData consent, string[] keywords, string userKey,
-            string brandId = "br_default", string attestationKind = null, string attestationToken = null)
+            string brandId = "", string attestationKind = null, string attestationToken = null)
         {
+            var effectiveBrand = string.IsNullOrWhiteSpace(brandId) ? "" : brandId.Trim();
             var sb = new StringBuilder("{");
             sb.Append("\"requestId\":\"").Append(JsonEscape(requestId)).Append("\",");
-            sb.Append("\"brand_id\":\"").Append(JsonEscape(string.IsNullOrEmpty(brandId) ? "br_default" : brandId)).Append("\",");
+            if (!string.IsNullOrEmpty(effectiveBrand))
+                sb.Append("\"brand_id\":\"").Append(JsonEscape(effectiveBrand)).Append("\",");
             sb.Append("\"siteId\":\"").Append(JsonEscape(siteId)).Append("\",");
             sb.Append("\"zoneId\":\"").Append(JsonEscape(zoneId)).Append("\",");
             if (!string.IsNullOrEmpty(publisherId))
@@ -126,16 +145,83 @@ namespace Adsos.Sdk.Core
         public static string LocalizedComplianceLabel(string locale, string key)
         {
             var norm = string.IsNullOrWhiteSpace(locale) ? "en" : locale.Trim().ToLowerInvariant();
-            if (norm.StartsWith("zh-tw") || norm.StartsWith("zh-hk")) return key == "why" ? "為什麼看到此廣告" : "廣告";
-            if (norm.StartsWith("zh")) return key == "why" ? "为什么看到此广告" : "广告";
-            if (norm.StartsWith("ja")) return key == "why" ? "この広告について" : "広告";
-            if (norm.StartsWith("ko")) return key == "why" ? "이 광고 정보" : "광고";
-            if (norm.StartsWith("es")) return key == "why" ? "Por qué este anuncio" : "Publicidad";
-            if (norm.StartsWith("pt")) return key == "why" ? "Por que este anúncio" : "Publicidade";
-            if (norm.StartsWith("ru")) return key == "why" ? "Почему эта реклама" : "Реклама";
-            if (norm.StartsWith("de")) return key == "why" ? "Warum diese Anzeige" : "Anzeige";
-            if (norm.StartsWith("fr")) return key == "why" ? "Pourquoi cette publicité" : "Publicité";
-            return key == "why" ? "Why this ad" : "Sponsored";
+            if (norm.StartsWith("zh-tw") || norm.StartsWith("zh-hk"))
+            {
+                if (key == "why") return "為什麼看到此廣告";
+                if (key == "report") return "檢舉 / 屏蔽";
+                if (key == "dns") return "請勿出售個人資訊";
+                if (key == "close") return "關閉";
+                return "廣告";
+            }
+            if (norm.StartsWith("zh"))
+            {
+                if (key == "why") return "为什么看到此广告";
+                if (key == "report") return "举报 / 屏蔽";
+                if (key == "dns") return "请勿出售个人信息";
+                if (key == "close") return "关闭";
+                return "广告";
+            }
+            if (norm.StartsWith("ja"))
+            {
+                if (key == "why") return "この広告について";
+                if (key == "report") return "報告 / 非表示";
+                if (key == "dns") return "個人情報の販売を拒否";
+                if (key == "close") return "閉じる";
+                return "広告";
+            }
+            if (norm.StartsWith("ko"))
+            {
+                if (key == "why") return "이 광고 정보";
+                if (key == "report") return "신고 / 숨기기";
+                if (key == "dns") return "개인정보 판매 거부";
+                if (key == "close") return "닫기";
+                return "광고";
+            }
+            if (norm.StartsWith("es"))
+            {
+                if (key == "why") return "Por qué este anuncio";
+                if (key == "report") return "Reportar / Silenciar";
+                if (key == "dns") return "No vender mi información";
+                if (key == "close") return "Cerrar";
+                return "Publicidad";
+            }
+            if (norm.StartsWith("pt"))
+            {
+                if (key == "why") return "Por que este anúncio";
+                if (key == "report") return "Denunciar / Silenciar";
+                if (key == "dns") return "Não vender minhas informações";
+                if (key == "close") return "Fechar";
+                return "Publicidade";
+            }
+            if (norm.StartsWith("ru"))
+            {
+                if (key == "why") return "Почему эта реклама";
+                if (key == "report") return "Пожаловаться / Скрыть";
+                if (key == "dns") return "Не продавать данные";
+                if (key == "close") return "Закрыть";
+                return "Реклама";
+            }
+            if (norm.StartsWith("de"))
+            {
+                if (key == "why") return "Warum diese Anzeige";
+                if (key == "report") return "Melden / Stummschalten";
+                if (key == "dns") return "Daten nicht verkaufen";
+                if (key == "close") return "Schließen";
+                return "Anzeige";
+            }
+            if (norm.StartsWith("fr"))
+            {
+                if (key == "why") return "Pourquoi cette publicité";
+                if (key == "report") return "Signaler / Masquer";
+                if (key == "dns") return "Ne pas vendre mes infos";
+                if (key == "close") return "Fermer";
+                return "Publicité";
+            }
+            if (key == "why") return "Why this ad";
+            if (key == "report") return "Report / Mute";
+            if (key == "dns") return "Do Not Sell My Info";
+            if (key == "close") return "Close";
+            return "Sponsored";
         }
 
         public static string NewRequestId(string prefix = "unity")
@@ -194,6 +280,91 @@ namespace Adsos.Sdk.Core
             return sb.ToString();
         }
 
+        public static string BuildClickBatchBody(TrackerProof proof, long timeToClickMs, int visibleRatioBps, bool pageVisible = true)
+        {
+            var sb = new StringBuilder("{\"events\":[{");
+            sb.Append("\"request_id\":\"").Append(JsonEscape(proof?.rid ?? "")).Append("\",");
+            sb.Append("\"event_type\":\"click\",");
+            sb.Append("\"exp\":\"").Append(JsonEscape(proof?.exp ?? "")).Append("\",");
+            sb.Append("\"sig\":\"").Append(JsonEscape(proof?.sig ?? "")).Append("\",");
+            sb.Append("\"time_to_click_ms\":").Append(timeToClickMs.ToString(CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"visible_ratio_bps\":").Append(visibleRatioBps.ToString(CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"page_visible\":").Append(pageVisible ? "true" : "false");
+            sb.Append("}]}");
+            return sb.ToString();
+        }
+
+        public static string BuildAdFeedbackBody(
+            string brandId,
+            string requestId,
+            string campaignId,
+            string creativeId,
+            string reasonCode = "misleading",
+            string action = "report",
+            string comment = "",
+            string siteId = "",
+            string zoneId = "",
+            string publisherId = "",
+            string userKey = "")
+        {
+            var sb = new StringBuilder("{");
+            if (!string.IsNullOrWhiteSpace(brandId))
+                sb.Append("\"brand_id\":\"").Append(JsonEscape(brandId.Trim())).Append("\",");
+            sb.Append("\"request_id\":\"").Append(JsonEscape(requestId ?? "")).Append("\",");
+            sb.Append("\"campaign_id\":\"").Append(JsonEscape(campaignId ?? "")).Append("\",");
+            sb.Append("\"creative_id\":\"").Append(JsonEscape(creativeId ?? "")).Append("\",");
+            sb.Append("\"site_id\":\"").Append(JsonEscape(siteId ?? "")).Append("\",");
+            sb.Append("\"zone_id\":\"").Append(JsonEscape(zoneId ?? "")).Append("\",");
+            sb.Append("\"publisher_id\":\"").Append(JsonEscape(publisherId ?? "")).Append("\",");
+            sb.Append("\"reason_code\":\"").Append(JsonEscape(string.IsNullOrEmpty(reasonCode) ? "misleading" : reasonCode)).Append("\",");
+            sb.Append("\"action\":\"").Append(JsonEscape(string.IsNullOrEmpty(action) ? "report" : action)).Append("\"");
+            if (!string.IsNullOrEmpty(comment))
+                sb.Append(",\"comment\":\"").Append(JsonEscape(comment)).Append("\"");
+            if (!string.IsNullOrEmpty(userKey))
+                sb.Append(",\"user_key\":\"").Append(JsonEscape(userKey)).Append("\"");
+            sb.Append("}");
+            return sb.ToString();
+        }
+
+        public static string BuildCmpReceiptBody(
+            string brandId,
+            string siteId,
+            string consentMode,
+            string region = "NONE",
+            bool gdprApplies = false,
+            string tcfString = "",
+            string usPrivacy = "",
+            string gppString = "",
+            string userKey = "",
+            string zoneId = "",
+            string cmpVendor = "",
+            string receiptId = "")
+        {
+            var sb = new StringBuilder("{");
+            if (!string.IsNullOrWhiteSpace(brandId))
+                sb.Append("\"brand_id\":\"").Append(JsonEscape(brandId.Trim())).Append("\",");
+            if (!string.IsNullOrEmpty(receiptId))
+                sb.Append("\"receipt_id\":\"").Append(JsonEscape(receiptId)).Append("\",");
+            sb.Append("\"site_id\":\"").Append(JsonEscape(siteId ?? "")).Append("\",");
+            if (!string.IsNullOrEmpty(zoneId))
+                sb.Append("\"zone_id\":\"").Append(JsonEscape(zoneId)).Append("\",");
+            if (!string.IsNullOrEmpty(userKey))
+                sb.Append("\"user_key\":\"").Append(JsonEscape(userKey)).Append("\",");
+            if (!string.IsNullOrEmpty(cmpVendor))
+                sb.Append("\"cmp_vendor\":\"").Append(JsonEscape(cmpVendor)).Append("\",");
+            sb.Append("\"consent_mode\":\"").Append(JsonEscape(string.IsNullOrEmpty(consentMode) ? "unknown" : consentMode)).Append("\",");
+            sb.Append("\"region\":\"").Append(JsonEscape(string.IsNullOrEmpty(region) ? "NONE" : region)).Append("\",");
+            sb.Append("\"gdpr_applies\":").Append(gdprApplies ? "true" : "false");
+            if (!string.IsNullOrEmpty(tcfString))
+                sb.Append(",\"tcf_string\":\"").Append(JsonEscape(tcfString)).Append("\"");
+            if (!string.IsNullOrEmpty(usPrivacy))
+                sb.Append(",\"us_privacy\":\"").Append(JsonEscape(usPrivacy)).Append("\"");
+            if (!string.IsNullOrEmpty(gppString))
+                sb.Append(",\"gpp_string\":\"").Append(JsonEscape(gppString)).Append("\"");
+            sb.Append("}");
+            return sb.ToString();
+        }
+
         public static string BuildReleaseBody(TrackerProof proof, string reason = "no_render")
         {
             var sb = new StringBuilder("{");
@@ -205,12 +376,15 @@ namespace Adsos.Sdk.Core
             return sb.ToString();
         }
 
-        public static string BuildVastUrl(string endpoint, string siteId, string zoneId, string placement = "rewarded")
+        public static string BuildVastUrl(string endpoint, string siteId, string zoneId, string placement = "rewarded", string brandId = "")
         {
-            return endpoint.TrimEnd('/') + PathVast +
+            var url = endpoint.TrimEnd('/') + PathVast +
                    "?site=" + Uri.EscapeDataString(siteId ?? "") +
                    "&zone=" + Uri.EscapeDataString(zoneId ?? "") +
                    "&placement=" + Uri.EscapeDataString(placement ?? "rewarded");
+            if (!string.IsNullOrWhiteSpace(brandId))
+                url += "&brand_id=" + Uri.EscapeDataString(brandId.Trim());
+            return url;
         }
 
         public static string BuildVmapUrl(string endpoint, string siteId, string zoneId)

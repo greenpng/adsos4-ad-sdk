@@ -69,6 +69,20 @@ test('WeChat Mini-Program SDK sends X-AdsOS-Brand-ID, wechat_session attestation
     const rel = await wxSdk.releaseReservation({ endpoint: `http://127.0.0.1:${port}`, brandId: 'br_cn', request: reqAdapter }, res.decision, 'no_render');
     assert.equal(rel.status, 200);
     assert.ok(seen.some((s) => s.url === '/v1/reservations/release' && s.body.reason === 'no_render'));
+
+    // Default brandId "" omits X-AdsOS-Brand-ID and brand_id
+    const lenBefore = seen.length;
+    await wxSdk.requestAd({ endpoint: `http://127.0.0.1:${port}`, request: reqAdapter }, { siteId: 's_wx', zoneId: 'z_wx' });
+    assert.equal(seen[lenBefore].brand, undefined);
+    assert.equal(seen[lenBefore].body.brand_id, undefined);
+
+    const fb = await wxSdk.reportAd({ endpoint: `http://127.0.0.1:${port}`, request: reqAdapter }, { decision: res.decision, reasonCode: 'misleading', action: 'report' });
+    assert.equal(fb.status, 200);
+    assert.ok(seen.some((s) => s.url === '/v1/public/ad-feedback'));
+
+    const cmp = await wxSdk.submitCmpReceipt({ endpoint: `http://127.0.0.1:${port}`, request: reqAdapter }, { siteId: 's_wx', consentMode: 'pipl' });
+    assert.equal(cmp.status, 200);
+    assert.ok(seen.some((s) => s.url === '/v1/public/cmp/receipt'));
   } finally {
     srv.close();
   }
