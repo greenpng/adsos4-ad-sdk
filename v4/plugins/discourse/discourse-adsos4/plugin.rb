@@ -163,12 +163,12 @@ after_initialize do
   end
 
   Adsos4Discourse::Engine.routes.draw do
-    match '/proxy/*proxy_path' => 'proxy#proxy', via: %i[get post options]
+    match '/proxy/*proxy_path' => 'proxy#proxy', via: %i[get post options], format: false
     get '/ads.txt' => 'proxy#ads_txt'
   end
 
   Discourse::Application.routes.append do
-    match '/adsos4-proxy/*proxy_path' => 'adsos4_discourse/proxy#proxy', via: %i[get post options]
+    match '/adsos4-proxy/*proxy_path' => 'adsos4_discourse/proxy#proxy', via: %i[get post options], format: false
     mount ::Adsos4Discourse::Engine, at: '/adsos4'
   end
 end

@@ -14,6 +14,78 @@
     return typeof location !== 'undefined' ? location.origin : '';
   }
 
+  function inferEndpoint(srcUrl) {
+    var locOrigin = (typeof location !== 'undefined' && location.origin && location.origin !== 'null') ? location.origin : '';
+    if (!srcUrl) return locOrigin;
+    var raw = String(srcUrl).trim();
+    if (!raw) return locOrigin;
+    var isAbs = /^https?:\/\//i.test(raw);
+    var originPart = '';
+    var pathPart = '';
+    var queryPart = '';
+    try {
+      if (isAbs) {
+        var absUrl = new URL(raw);
+        originPart = absUrl.origin;
+        pathPart = absUrl.pathname || '';
+        queryPart = absUrl.search ? absUrl.search.slice(1) : '';
+      } else if (typeof location !== 'undefined' && location.href && locOrigin) {
+        var relUrl = new URL(raw, location.href);
+        originPart = relUrl.origin;
+        pathPart = relUrl.pathname || '';
+        queryPart = relUrl.search ? relUrl.search.slice(1) : '';
+      } else {
+        var hashIdx = raw.indexOf('#');
+        var noHash = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+        var qIdx = noHash.indexOf('?');
+        pathPart = qIdx >= 0 ? noHash.slice(0, qIdx) : noHash;
+        queryPart = qIdx >= 0 ? noHash.slice(qIdx + 1) : '';
+      }
+    } catch (_) {
+      return locOrigin;
+    }
+    if (queryPart && /(?:^|&)path(?:=|$|&)/.test(queryPart)) {
+      var parts = queryPart.split('&').filter(function (p) {
+        return p && p !== 'path' && p.indexOf('path=') !== 0;
+      });
+      parts.push('path=');
+      return originPart + pathPart + '?' + parts.join('&');
+    }
+    var prefix = pathPart;
+    if (prefix.slice(-('/sdk/adsos4-universal.js'.length)) === '/sdk/adsos4-universal.js') {
+      prefix = prefix.slice(0, prefix.length - '/sdk/adsos4-universal.js'.length);
+    } else if (prefix.slice(-('/adsos4-universal.js'.length)) === '/adsos4-universal.js') {
+      prefix = prefix.slice(0, prefix.length - '/adsos4-universal.js'.length);
+    } else {
+      var sdkIdx = prefix.indexOf('/sdk/');
+      if (sdkIdx >= 0) {
+        prefix = prefix.slice(0, sdkIdx);
+      }
+    }
+    return (originPart + prefix).replace(/\/+$/, '');
+  }
+
+  function buildEndpointUrl(endpoint, targetPath) {
+    var tp = String(targetPath || '');
+    if (/^https?:\/\//i.test(tp)) return tp;
+    var normPath = tp.charAt(0) === '/' ? tp : ('/' + tp);
+    var ep = String(endpoint || '').trim();
+    if (!ep) return normPath;
+    var qIdx = ep.indexOf('?');
+    if (qIdx >= 0) {
+      var basePart = ep.slice(0, qIdx);
+      var queryPart = ep.slice(qIdx + 1);
+      if (/(?:^|&)path(?:=|$|&)/.test(queryPart)) {
+        var parts = queryPart.split('&').filter(function (p) {
+          return p && p !== 'path' && p.indexOf('path=') !== 0;
+        });
+        parts.push('path=' + encodeURIComponent(normPath).replace(/%2F/g, '/'));
+        return basePart + '?' + parts.join('&');
+      }
+    }
+    return ep.replace(/\/+$/, '') + normPath;
+  }
+
   function parseQueryParams(srcUrl) {
     var out = {};
     try {
@@ -37,7 +109,8 @@
   }
 
   function mountConfig(cfg) {
-    var origin = String(cfg.endpoint || inferOrigin(cfg.src) || '').replace(/\/+$/, '');
+    var rawEndpoint = cfg.endpoint || inferEndpoint(cfg.src) || '';
+    var origin = rawEndpoint.indexOf('?') >= 0 ? String(rawEndpoint).trim() : String(rawEndpoint).replace(/\/+$/, '');
     var brandId = cfg.brandId || '';
     var siteId = cfg.siteId || '';
     var zoneId = cfg.zoneId || '';
@@ -104,7 +177,7 @@
 
     function ensureCMPAndStart() {
       if (cmpMode !== 'off' && typeof root.AdsosCMP === 'undefined' && origin) {
-        loadScript(origin + '/sdk/adsos-cmp.js', function () {
+        loadScript(buildEndpointUrl(origin, '/sdk/adsos-cmp.js'), function () {
           if (typeof root.AdsosCMP !== 'undefined') {
             root.AdsosCMP.init({ locale: locale, autoOpen: cmpMode === 'modal' });
           }
@@ -120,7 +193,7 @@
 
     var hasAdsOS = Boolean(root.AdsOS || (root.AdsOSSdk && root.AdsOSSdk.AdsOS));
     if (!hasAdsOS && origin) {
-      loadScript(origin + '/sdk/adsos.js', ensureCMPAndStart);
+      loadScript(buildEndpointUrl(origin, '/sdk/adsos.js'), ensureCMPAndStart);
     } else {
       ensureCMPAndStart();
     }
@@ -157,7 +230,7 @@
     }
   }
 
-  var universal = { mountConfig: mountConfig, inferOrigin: inferOrigin };
+  var universal = { mountConfig: mountConfig, inferOrigin: inferOrigin, inferEndpoint: inferEndpoint, buildEndpointUrl: buildEndpointUrl };
   if (typeof root !== 'undefined') root.AdsosUniversal = universal;
   if (typeof module !== 'undefined' && module.exports) module.exports = universal;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -210,13 +210,42 @@
     };
   }
 
+  function buildEndpointUrl(endpoint, targetPath) {
+    var tp = String(targetPath || '');
+    if (/^https?:\/\//i.test(tp)) return tp;
+    var normPath = tp.charAt(0) === '/' ? tp : ('/' + tp);
+    var ep = String(endpoint || '').trim();
+    if (!ep) return normPath;
+    var qIdx = ep.indexOf('?');
+    if (qIdx >= 0) {
+      var basePart = ep.slice(0, qIdx);
+      var queryPart = ep.slice(qIdx + 1);
+      if (/(?:^|&)path(?:=|$|&)/.test(queryPart)) {
+        var parts = queryPart.split('&').filter(function (p) {
+          return p && p !== 'path' && p.indexOf('path=') !== 0;
+        });
+        parts.push('path=' + encodeURIComponent(normPath).replace(/%2F/g, '/'));
+        return basePart + '?' + parts.join('&');
+      }
+    }
+    return ep.replace(/\/+$/, '') + normPath;
+  }
+
   function buildSandboxFrameUrl(sandboxOrigin, decision, parentOrigin) {
     if (!sandboxOrigin || !decision || !decision.trackers || !decision.trackers.impression) {
       return '';
     }
     var proof = parseProofFromUrl(decision.trackers.impression);
     if (!proof.rid || !proof.exp || !proof.sig) return '';
-    var u = new URL(SDK_PATHS.sandboxFrame, String(sandboxOrigin).replace(/\/$/, ''));
+    var baseUrl = buildEndpointUrl(sandboxOrigin, SDK_PATHS.sandboxFrame);
+    var u = new URL(baseUrl, typeof location !== 'undefined' && location.href ? location.href : 'https://adsos.invalid');
+    if (u.searchParams && u.searchParams.has('path')) {
+      var q = 'rid=' + encodeURIComponent(proof.rid) + '&exp=' + encodeURIComponent(proof.exp) + '&sig=' + encodeURIComponent(proof.sig);
+      if (parentOrigin && parentOrigin !== 'null') {
+        q += '&parent_origin=' + encodeURIComponent(parentOrigin);
+      }
+      return buildEndpointUrl(sandboxOrigin, SDK_PATHS.sandboxFrame + '?' + q);
+    }
     u.searchParams.set('rid', proof.rid);
     u.searchParams.set('exp', proof.exp);
     u.searchParams.set('sig', proof.sig);
@@ -371,9 +400,13 @@
     }
     if (endpoint) {
       try {
-        var resolved = new URL(val || '/', endpoint);
-        if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return '';
-        return resolved.toString();
+        var built = buildEndpointUrl(endpoint, val || '/');
+        if (/^https?:\/\//i.test(built)) {
+          var resolved = new URL(built);
+          if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return '';
+          return resolved.toString();
+        }
+        return sanitizeSafeHref(built);
       } catch (_) {}
     }
     return sanitizeSafeHref(val);
@@ -474,7 +507,6 @@
 
   function createBrowserTransport(endpoint, options) {
     if (!endpoint) throw new Error('endpoint is required');
-    var base = String(endpoint).replace(/\/$/, '');
     var fetchImpl = (options && options.fetchImpl) || (typeof fetch === 'function' ? fetch : null);
     var keepalive = Boolean(!options || options.keepalive !== false);
     var defaultTimeoutMs = options && typeof options.timeoutMs === 'number' && options.timeoutMs > 0
@@ -483,7 +515,7 @@
 
     return async function send(path, payload, method, reqOptions) {
       if (!fetchImpl) return { ok: false, error: 'fetch_unavailable' };
-      var url = path.indexOf('http') === 0 ? path : base + path;
+      var url = path.indexOf('http') === 0 ? path : buildEndpointUrl(endpoint, path);
       var httpMethod = method || (payload === undefined ? 'GET' : 'POST');
       var timeoutMs = reqOptions && typeof reqOptions.timeoutMs === 'number' && reqOptions.timeoutMs > 0
         ? reqOptions.timeoutMs
@@ -661,52 +693,73 @@
       if (target.protocol !== 'https:' && target.protocol !== 'http:') {
         return { ok: false, url: '' };
       }
-      var allowedOrigins = [];
-      function pushOrigin(raw) {
-        if (!raw) return;
-        try {
-          var u = new URL(String(raw), baseHref);
-          if ((u.protocol === 'https:' || u.protocol === 'http:') && u.origin && u.origin !== 'null' && allowedOrigins.indexOf(u.origin) === -1) {
-            allowedOrigins.push(u.origin);
-          }
-        } catch (_) {}
-      }
-      pushOrigin(endpoint);
-      if (typeof location !== 'undefined' && location.origin && location.origin !== 'null') {
-        pushOrigin(location.origin);
-      }
-      var clickTracker = decision && decision.trackers && decision.trackers.click ? String(decision.trackers.click) : '';
-      pushOrigin(clickTracker);
-      if (decision) {
-        pushOrigin(decision.displayOrigin || decision.display_origin || '');
-        pushOrigin(decision.sandboxOrigin || decision.sandbox_origin || '');
-      }
-      if (opts && opts.sandboxOrigin) {
-        pushOrigin(opts.sandboxOrigin);
-      }
-      if (allowedOrigins.indexOf(target.origin) === -1) {
-        return { ok: false, url: '' };
-      }
       var p = target.pathname || '';
       var rawPathParam = target.searchParams ? (target.searchParams.get('path') || '') : '';
       var cleanPathParam = rawPathParam.split('?')[0];
-      var pathAllowed =
-        p === '/v1/click' ||
-        p === '/v1/track/click' ||
-        p.endsWith('/v1/click') ||
-        p.endsWith('/v1/track/click') ||
-        cleanPathParam === '/v1/click' ||
-        cleanPathParam === '/v1/track/click' ||
-        cleanPathParam.endsWith('/v1/click') ||
-        cleanPathParam.endsWith('/v1/track/click');
-      if (!pathAllowed && clickTracker) {
+      var pathAllowed = false;
+
+      var clickTracker = decision && decision.trackers && decision.trackers.click ? String(decision.trackers.click) : '';
+      if (clickTracker) {
         try {
           var ct = new URL(clickTracker, baseHref);
-          if (target.origin === ct.origin && target.pathname === ct.pathname) {
-            pathAllowed = true;
+          if ((ct.protocol === 'https:' || ct.protocol === 'http:') && target.origin === ct.origin && p === ct.pathname) {
+            if (ct.searchParams && ct.searchParams.has('path')) {
+              var ctPath = (ct.searchParams.get('path') || '').split('?')[0];
+              if (cleanPathParam === ctPath) pathAllowed = true;
+            } else {
+              pathAllowed = true;
+            }
           }
         } catch (_) {}
       }
+
+      if (!pathAllowed && endpoint) {
+        try {
+          var epUrl = new URL(String(endpoint), baseHref);
+          if ((epUrl.protocol === 'https:' || epUrl.protocol === 'http:') && target.origin === epUrl.origin) {
+            var epHasPathParam = epUrl.searchParams && epUrl.searchParams.has('path');
+            if (epHasPathParam) {
+              if (p === epUrl.pathname && (cleanPathParam === '/v1/click' || cleanPathParam === '/v1/track/click')) {
+                var allMatch = true;
+                epUrl.searchParams.forEach(function (val, key) {
+                  if (key === 'path') return;
+                  if (target.searchParams.get(key) !== val) allMatch = false;
+                });
+                if (allMatch) pathAllowed = true;
+              }
+            } else {
+              var epBasePath = (epUrl.pathname || '').replace(/\/+$/, '');
+              if (p === epBasePath + '/v1/click' || p === epBasePath + '/v1/track/click') {
+                pathAllowed = true;
+              } else if (p === (epUrl.pathname || '/') && target.searchParams.get('adsos_proxy') === '1' && (cleanPathParam === '/v1/click' || cleanPathParam === '/v1/track/click')) {
+                pathAllowed = true;
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (!pathAllowed) {
+        var directOrigins = [];
+        if (decision) {
+          if (decision.displayOrigin || decision.display_origin) directOrigins.push(decision.displayOrigin || decision.display_origin);
+          if (decision.sandboxOrigin || decision.sandbox_origin) directOrigins.push(decision.sandboxOrigin || decision.sandbox_origin);
+        }
+        if (opts && opts.sandboxOrigin) directOrigins.push(opts.sandboxOrigin);
+        for (var di = 0; di < directOrigins.length; di++) {
+          try {
+            var doUrl = new URL(String(directOrigins[di]), baseHref);
+            if ((doUrl.protocol === 'https:' || doUrl.protocol === 'http:') && doUrl.origin !== 'null' && target.origin === doUrl.origin) {
+              var doBase = (doUrl.pathname || '').replace(/\/+$/, '');
+              if (p === doBase + '/v1/click' || p === doBase + '/v1/track/click') {
+                pathAllowed = true;
+                break;
+              }
+            }
+          } catch (_) {}
+        }
+      }
+
       if (!pathAllowed) {
         return { ok: false, url: '' };
       }
@@ -725,20 +778,34 @@
     if (!c) {
       if (!opts.isOverlay) return null;
       c = { ad_label_required: true, one_click_close_required: true };
-    } else if (opts.isOverlay && c.one_click_close_required === undefined) {
-      c = Object.assign({ one_click_close_required: true }, c);
+    } else if (opts.isOverlay) {
+      c = Object.assign({}, c, { one_click_close_required: true });
     }
+    var showClose = Boolean(c.one_click_close_required || opts.isOverlay);
     var safeWhyUrl = c.why_this_ad_required ? sanitizeSafeHref(c.why_this_ad_url) : '';
     var dnsIsBool = c.do_not_sell_link === true;
     var safeDnsUrl = typeof c.do_not_sell_link === 'string' ? sanitizeSafeHref(c.do_not_sell_link) : '';
     var showDns = dnsIsBool || Boolean(safeDnsUrl);
     var showReport = c.feedback_enabled !== false && Boolean(
-      c.ad_label_required || c.one_click_close_required || safeWhyUrl || c.ai_generated || showDns || c.report_enabled || opts.enableFeedback || opts.isOverlay
+      c.ad_label_required || showClose || safeWhyUrl || c.ai_generated || showDns || c.report_enabled || opts.enableFeedback || opts.isOverlay
     );
-    if (!c.ad_label_required && !c.one_click_close_required && !safeWhyUrl && !c.ai_generated && !showDns && !c.report_enabled && !opts.enableFeedback) {
+    if (!c.ad_label_required && !showClose && !safeWhyUrl && !c.ai_generated && !showDns && !c.report_enabled && !opts.enableFeedback) {
       return null;
     }
     var dismissTarget = opts.dismissTarget || container;
+    function cleanupSandboxListener() {
+      var bridgeKey = '__adsosSandboxBridge__';
+      var targets = [dismissTarget, container];
+      for (var ti = 0; ti < targets.length; ti++) {
+        var t = targets[ti];
+        if (t && typeof t[bridgeKey] === 'function') {
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener('message', t[bridgeKey]);
+          }
+          t[bridgeKey] = null;
+        }
+      }
+    }
     var bar = document.createElement('div');
     bar.setAttribute('data-adsos-compliance', '1');
     bar.style.cssText = 'position:relative;z-index:2147483647;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font:11px/1.3 system-ui,sans-serif;color:#334155;background:#f8fafc;padding:2px 6px;border-bottom:1px solid #e2e8f0;width:100%;box-sizing:border-box;';
@@ -801,7 +868,7 @@
       panel.setAttribute('data-adsos-feedback-panel', '1');
       panel.style.cssText = 'display:none;width:100%;align-items:center;flex-wrap:wrap;gap:6px;padding:4px 0 2px;border-top:1px solid #e2e8f0;';
       function submitFeedback(action, reasonCode) {
-        var ep = String(endpoint || opts.endpoint || decision.displayOrigin || '').replace(/\/$/, '');
+        var ep = String(endpoint || opts.endpoint || decision.displayOrigin || '').trim();
         var brandId = opts.brandId || opts.brand_id || decision.brandId || decision.brand_id || '';
         var fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
         var payload = {
@@ -821,7 +888,7 @@
         if (brandId) reqHeaders['X-AdsOS-Brand-ID'] = brandId;
         if (fetchImpl && ep) {
           try {
-            void fetchImpl(ep + SDK_PATHS.adFeedback, {
+            void fetchImpl(buildEndpointUrl(ep, SDK_PATHS.adFeedback), {
               method: 'POST',
               headers: reqHeaders,
               keepalive: true,
@@ -832,6 +899,7 @@
         if (typeof opts.onFeedback === 'function') {
           opts.onFeedback(payload);
         }
+        cleanupSandboxListener();
         if (dismissTarget) {
           dismissTarget.innerHTML = '';
           var badge = document.createElement('div');
@@ -869,7 +937,7 @@
       };
       right.appendChild(reportBtn);
     }
-    if (c.one_click_close_required) {
+    if (showClose) {
       var closeBtn = document.createElement('button');
       closeBtn.type = 'button';
       closeBtn.textContent = '×';
@@ -877,6 +945,7 @@
       closeBtn.setAttribute('aria-label', 'Close ad');
       closeBtn.style.cssText = 'position:relative;z-index:2147483647;background:#e2e8f0;border:1px solid #94a3b8;border-radius:4px;color:#0f172a;cursor:pointer;font-size:13px;line-height:1;padding:2px 6px;min-width:24px;min-height:24px;display:inline-flex;align-items:center;justify-content:center;';
       closeBtn.onclick = function () {
+        cleanupSandboxListener();
         if (dismissTarget) {
           dismissTarget.innerHTML = '';
           if (dismissTarget.style) dismissTarget.style.display = 'none';
@@ -1024,7 +1093,7 @@
   function emitInteractionBeacon(endpoint, beaconUrl, proof, interactionName) {
     if (!beaconUrl && !endpoint) return;
     if (typeof fetch !== 'function') return;
-    var url = beaconUrl || (String(endpoint).replace(/\/$/, '') + SDK_PATHS.events);
+    var url = beaconUrl || buildEndpointUrl(endpoint, SDK_PATHS.events);
     try {
       void fetch(url, {
         method: 'POST',
@@ -1684,6 +1753,7 @@
     extractVerificationFromHtml: extractVerificationFromHtml,
     resolveVerificationConfig: resolveVerificationConfig,
     buildFormatTemplate: buildFormatTemplate,
+    buildEndpointUrl: buildEndpointUrl,
     buildSandboxFrameUrl: buildSandboxFrameUrl,
     verifySandboxMessage: verifySandboxMessage,
     collectContextualSignals: collectContextualSignals,

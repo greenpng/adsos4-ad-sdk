@@ -14,8 +14,28 @@
   var PLACEMENTS = ['in_stream', 'out_stream', 'in_banner', 'rewarded'];
   var MAX_WRAPPER_DEPTH = 3;
 
+  function buildEndpointUrl(endpoint, targetPath) {
+    var tp = String(targetPath || '');
+    if (/^https?:\/\//i.test(tp)) return tp;
+    var normPath = tp.charAt(0) === '/' ? tp : ('/' + tp);
+    var ep = String(endpoint || '').trim();
+    if (!ep) return normPath;
+    var qIdx = ep.indexOf('?');
+    if (qIdx >= 0) {
+      var basePart = ep.slice(0, qIdx);
+      var queryPart = ep.slice(qIdx + 1);
+      if (/(?:^|&)path(?:=|$|&)/.test(queryPart)) {
+        var parts = queryPart.split('&').filter(function (p) {
+          return p && p !== 'path' && p.indexOf('path=') !== 0;
+        });
+        parts.push('path=' + encodeURIComponent(normPath).replace(/%2F/g, '/'));
+        return basePart + '?' + parts.join('&');
+      }
+    }
+    return ep.replace(/\/+$/, '') + normPath;
+  }
+
   function buildVastUrl(endpoint, params) {
-    var base = String(endpoint || '').replace(/\/$/, '');
     var placement = params && params.placement ? params.placement : 'in_stream';
     if (PLACEMENTS.indexOf(placement) < 0) {
       throw new Error('unsupported VAST placement: ' + placement);
@@ -35,11 +55,10 @@
       q.set('gpp_sid', Array.isArray(sid) ? sid.join(',') : String(sid));
     }
     if (params.consent && params.consent.gpc) q.set('gpc', 'true');
-    return base + '/v1/vast?' + q.toString();
+    return buildEndpointUrl(endpoint, '/v1/vast?' + q.toString());
   }
 
   function buildVmapUrl(endpoint, params) {
-    var base = String(endpoint || '').replace(/\/$/, '');
     var p = params || {};
     var q = new URLSearchParams();
     if (p && p.brandId) q.set('brand_id', p.brandId);
@@ -55,7 +74,7 @@
       q.set('gpp_sid', Array.isArray(sid) ? sid.join(',') : String(sid));
     }
     if (p.consent && p.consent.gpc) q.set('gpc', 'true');
-    return base + '/v1/vmap?' + q.toString();
+    return buildEndpointUrl(endpoint, '/v1/vmap?' + q.toString());
   }
 
   function decodeXmlEntities(s) {
@@ -533,7 +552,7 @@
     reportBtn.textContent = (options.i18n && options.i18n.report_ad) || 'Report / Mute';
     reportBtn.style.cssText = 'background:transparent;border:1px solid rgba(255,255,255,.35);color:#fff;border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px;min-height:24px;';
     reportBtn.onclick = function () {
-      var ep = String(options.endpoint || '').replace(/\/$/, '');
+      var ep = String(options.endpoint || '').trim();
       var brandId = options.brandId || options.brand_id || '';
       var payload = {
         request_id: options.requestId || '',
@@ -549,7 +568,7 @@
       if (brandId) headers['X-AdsOS-Brand-ID'] = brandId;
       if (send && ep) {
         try {
-          void send(ep + '/v1/public/ad-feedback', { method: 'POST', headers: headers, keepalive: true, body: JSON.stringify(payload) });
+          void send(buildEndpointUrl(ep, '/v1/public/ad-feedback'), { method: 'POST', headers: headers, keepalive: true, body: JSON.stringify(payload) });
         } catch (_) {}
       }
       if (videoEl && typeof videoEl.pause === 'function') videoEl.pause();
@@ -629,6 +648,7 @@
     MAX_WRAPPER_DEPTH: MAX_WRAPPER_DEPTH,
     buildVastUrl: buildVastUrl,
     buildVmapUrl: buildVmapUrl,
+    buildEndpointUrl: buildEndpointUrl,
     parseVastTimeSeconds: parseVastTimeSeconds,
     parseVastXml: parseVastXml,
     resolveVastXml: resolveVastXml,

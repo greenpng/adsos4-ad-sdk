@@ -88,7 +88,7 @@ function renderHeadSnippet(cfg) {
   if (!norm.displayOrigin || !norm.zoneId) return '';
   const srcBase = norm.antiAdblockProxy ? '/adsos4-proxy' : norm.displayOrigin;
   const brandAttr = norm.brandId ? ` data-brand="${escapeAttr(norm.brandId)}"` : '';
-  return `<script async src="${escapeAttr(srcBase)}/sdk/adsos4-universal.js"${brandAttr} data-site="${escapeAttr(norm.siteId)}" data-zone="${escapeAttr(norm.zoneId)}" data-cmp="${escapeAttr(norm.cmpMode)}" data-locale="${escapeAttr(norm.locale)}" data-format="${escapeAttr(norm.format)}"></script>`;
+  return `<script async src="${escapeAttr(srcBase)}/sdk/adsos4-universal.js" data-endpoint="${escapeAttr(srcBase)}"${brandAttr} data-site="${escapeAttr(norm.siteId)}" data-zone="${escapeAttr(norm.zoneId)}" data-cmp="${escapeAttr(norm.cmpMode)}" data-locale="${escapeAttr(norm.locale)}" data-format="${escapeAttr(norm.format)}"></script>`;
 }
 
 function adsos4ZoneHelper(options) {

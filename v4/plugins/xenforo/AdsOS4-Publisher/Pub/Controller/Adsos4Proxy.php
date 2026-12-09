@@ -80,9 +80,27 @@ class Adsos4Proxy extends AbstractController
             return $this->error('method_not_allowed', 405);
         }
         $rawPath = trim((string) $this->filter('path', 'str'));
+        if ($rawPath === '' && isset($_SERVER['REQUEST_URI'])) {
+            $reqPath = (string) strtok((string) $_SERVER['REQUEST_URI'], '?');
+            $pos = strpos($reqPath, '/adsos4/proxy/');
+            if ($pos !== false) {
+                $rawPath = '/' . ltrim(substr($reqPath, $pos + strlen('/adsos4/proxy/')), '/');
+            }
+        }
         $qPos = strpos($rawPath, '?');
         $pathOnly = $qPos === false ? $rawPath : substr($rawPath, 0, $qPos);
-        $query = $qPos === false ? (string) ($_SERVER['QUERY_STRING'] ?? '') : substr($rawPath, $qPos + 1);
+        if ($qPos === false) {
+            $qs = $_GET;
+            unset($qs['path']);
+            foreach (array_keys($qs) as $k) {
+                if (str_starts_with((string) $k, 'adsos4/')) {
+                    unset($qs[$k]);
+                }
+            }
+            $query = http_build_query($qs);
+        } else {
+            $query = substr($rawPath, $qPos + 1);
+        }
         if (str_contains($pathOnly, '..')) {
             return $this->error('forbidden_proxy_path', 403);
         }

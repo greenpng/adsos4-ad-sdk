@@ -253,7 +253,10 @@ export class AdsosBannerView {
       }
 
       if (typeof root.on === 'function' && ccObj.Node?.EventType?.TOUCH_END) {
-        root.on(ccObj.Node.EventType.TOUCH_END, () => { void this.handleClick(); });
+        root.on(ccObj.Node.EventType.TOUCH_END, (event?: any) => {
+          if (event?.propagationStopped) return;
+          void this.handleClick();
+        });
       }
 
       const addLabelBtn = (name: string, text: string, handler: () => void) => {
@@ -264,7 +267,13 @@ export class AdsosBannerView {
         }
         if (ccObj.Button) child.addComponent(ccObj.Button);
         if (typeof child.on === 'function' && ccObj.Node?.EventType?.TOUCH_END) {
-          child.on(ccObj.Node.EventType.TOUCH_END, handler);
+          child.on(ccObj.Node.EventType.TOUCH_END, (event?: any) => {
+            if (event) {
+              event.propagationStopped = true;
+              event.stopPropagation?.();
+            }
+            handler();
+          });
         }
         root.addChild?.(child);
       };
@@ -309,7 +318,10 @@ export class AdsosBannerView {
       const mkBtn = (txt: string, fn: () => void) => {
         const b = doc.createElement('button');
         b.textContent = txt;
-        b.addEventListener?.('click', fn);
+        b.addEventListener?.('click', (ev?: any) => {
+          ev?.stopPropagation?.();
+          fn();
+        });
         bar.appendChild?.(b);
       };
       mkBtn(labels.adLabel, () => {});

@@ -35,6 +35,29 @@ class AdsosClient {
   String _resolveEffectiveBrand(String? overrideBrand) =>
       (overrideBrand ?? brandId).trim();
 
+  Uri buildEndpointUri(String subPath, {Map<String, String>? queryParameters}) {
+    final cleanSub = subPath.startsWith('/') ? subPath : '/$subPath';
+    if (endpoint.queryParameters.containsKey('path')) {
+      final innerUri = Uri(
+        path: cleanSub,
+        queryParameters: queryParameters != null && queryParameters.isNotEmpty ? queryParameters : null,
+      );
+      final updatedParams = Map<String, String>.from(endpoint.queryParameters);
+      updatedParams['path'] = innerUri.toString();
+      return endpoint.replace(queryParameters: updatedParams);
+    }
+    final basePath = endpoint.path.replaceFirst(RegExp(r'/+$'), '');
+    final fullPath = '$basePath$cleanSub';
+    if (endpoint.queryParameters.isEmpty && (queryParameters == null || queryParameters.isEmpty)) {
+      return endpoint.replace(path: fullPath);
+    }
+    final merged = <String, String>{
+      ...endpoint.queryParameters,
+      if (queryParameters != null) ...queryParameters,
+    };
+    return endpoint.replace(path: fullPath, queryParameters: merged);
+  }
+
   static String sanitizePassbackHtml(String html) {
     var out = html.replaceAll(RegExp(r'<script\b[^>]*>[\s\S]*?</script>', caseSensitive: false), '');
     out = out.replaceAll(RegExp(r'''\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)''', caseSensitive: false), '');
@@ -119,7 +142,7 @@ class AdsosClient {
 
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     try {
-      final req = await client.postUrl(endpoint.replace(path: '/v1/ad/request'));
+      final req = await client.postUrl(buildEndpointUri('/v1/ad/request'));
       req.headers.contentType = ContentType.json;
       req.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
       if (effectiveBrand.isNotEmpty) {
@@ -160,7 +183,7 @@ class AdsosClient {
   Future<int> postEventsBatch(List<Map<String, dynamic>> events) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     try {
-      final req = await client.postUrl(endpoint.replace(path: '/v1/events/batch'));
+      final req = await client.postUrl(buildEndpointUri('/v1/events/batch'));
       req.headers.contentType = ContentType.json;
       final effectiveBrand = _resolveEffectiveBrand(null);
       if (effectiveBrand.isNotEmpty) {
@@ -183,8 +206,8 @@ class AdsosClient {
     String? overrideBrandId,
   }) {
     final effectiveBrand = _resolveEffectiveBrand(overrideBrandId);
-    return endpoint.replace(
-      path: '/v1/vast',
+    return buildEndpointUri(
+      '/v1/vast',
       queryParameters: {
         'site': siteId,
         'zone': zoneId,
@@ -293,7 +316,7 @@ class AdsosClient {
     };
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     try {
-      final req = await client.postUrl(endpoint.replace(path: '/v1/public/ad-feedback'));
+      final req = await client.postUrl(buildEndpointUri('/v1/public/ad-feedback'));
       req.headers.contentType = ContentType.json;
       if (effectiveBrand.isNotEmpty) {
         req.headers.set('X-AdsOS-Brand-ID', effectiveBrand);
@@ -338,7 +361,7 @@ class AdsosClient {
     };
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     try {
-      final req = await client.postUrl(endpoint.replace(path: '/v1/public/cmp/receipt'));
+      final req = await client.postUrl(buildEndpointUri('/v1/public/cmp/receipt'));
       req.headers.contentType = ContentType.json;
       if (effectiveBrand.isNotEmpty) {
         req.headers.set('X-AdsOS-Brand-ID', effectiveBrand);
@@ -358,7 +381,7 @@ class AdsosClient {
     final proof = parseProof((trackers['impression'] ?? '') as String);
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     try {
-      final req = await client.postUrl(endpoint.replace(path: '/v1/reservations/release'));
+      final req = await client.postUrl(buildEndpointUri('/v1/reservations/release'));
       req.headers.contentType = ContentType.json;
       final effectiveBrand = _resolveEffectiveBrand(null);
       if (effectiveBrand.isNotEmpty) {

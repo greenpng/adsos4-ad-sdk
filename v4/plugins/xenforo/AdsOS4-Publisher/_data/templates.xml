@@ -8,7 +8,7 @@
   <xf:if is="$xf.options.adsos4_brand_id">data-adsos-brand="{$xf.options.adsos4_brand_id}"</xf:if>></div>
 <script async
   src="{{ $xf.options.adsos4_anti_adblock_proxy ? link('adsos4/proxy', null, {'path': '/sdk/adsos4-universal.js'}) : $xf.options.adsos4_display_origin . '/sdk/adsos4-universal.js' }}"
-  data-endpoint="{{ $xf.options.adsos4_anti_adblock_proxy ? link('adsos4/proxy') : $xf.options.adsos4_display_origin }}"
+  data-endpoint="{{ $xf.options.adsos4_anti_adblock_proxy ? link('adsos4/proxy', null, {'path': ''}) : $xf.options.adsos4_display_origin }}"
   data-site="{$xf.options.adsos4_site_id}"
   data-zone="{$xf.options.adsos4_default_zone_id}"
   data-cmp="{$xf.options.adsos4_cmp_enabled ? ($xf.options.adsos4_cmp_mode|default('auto')) : 'off'}"

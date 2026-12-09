@@ -142,11 +142,13 @@ class Plugin implements PluginInterface
         if ($origin === '' || $zoneId === '') {
             return;
         }
-        $src = $cfg['anti_adblock_proxy'] ? '/adsos4/proxy?path=/sdk/adsos4-universal.js' : ($origin . '/sdk/adsos4-universal.js');
+        $endpoint = $cfg['anti_adblock_proxy'] ? '/adsos4/proxy?path=' : $origin;
+        $src = $cfg['anti_adblock_proxy'] ? ($endpoint . '/sdk/adsos4-universal.js') : ($origin . '/sdk/adsos4-universal.js');
         $brandAttr = $cfg['brand_id'] !== '' ? ' data-brand="' . htmlspecialchars($cfg['brand_id'], ENT_QUOTES, 'UTF-8') . '"' : '';
         printf(
-            '<script async src="%s" data-site="%s" data-zone="%s" data-cmp="%s" data-locale="%s" data-format="%s"%s></script>' . "\n",
+            '<script async src="%s" data-endpoint="%s" data-site="%s" data-zone="%s" data-cmp="%s" data-locale="%s" data-format="%s"%s></script>' . "\n",
             htmlspecialchars($src, ENT_QUOTES, 'UTF-8'),
+            htmlspecialchars($endpoint, ENT_QUOTES, 'UTF-8'),
             htmlspecialchars($cfg['site_id'], ENT_QUOTES, 'UTF-8'),
             htmlspecialchars($zoneId, ENT_QUOTES, 'UTF-8'),
             htmlspecialchars($cfg['cmp_mode'], ENT_QUOTES, 'UTF-8'),

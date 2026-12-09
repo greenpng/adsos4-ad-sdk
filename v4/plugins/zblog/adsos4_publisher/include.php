@@ -93,13 +93,17 @@ function adsos4_zblog_head_hook(array &$templatetags): void
     if ($cfg['display_origin'] === '' || $cfg['default_zone_id'] === '') {
         return;
     }
+    $endpoint = $cfg['anti_adblock_proxy']
+        ? '/zb_users/plugin/adsos4_publisher/main.php?adsos_proxy=1&path='
+        : $cfg['display_origin'];
     $src = $cfg['anti_adblock_proxy']
-        ? '/zb_users/plugin/adsos4_publisher/main.php?adsos_proxy=1&path=/sdk/adsos4-universal.js'
+        ? ($endpoint . '/sdk/adsos4-universal.js')
         : ($cfg['display_origin'] . '/sdk/adsos4-universal.js');
     $brandAttr = $cfg['brand_id'] !== '' ? ' data-brand="' . htmlspecialchars($cfg['brand_id'], ENT_QUOTES, 'UTF-8') . '"' : '';
     $script = sprintf(
-        '<script async src="%s" data-site="%s" data-zone="%s" data-cmp="%s" data-locale="%s" data-format="%s"%s></script>',
+        '<script async src="%s" data-endpoint="%s" data-site="%s" data-zone="%s" data-cmp="%s" data-locale="%s" data-format="%s"%s></script>',
         htmlspecialchars($src, ENT_QUOTES, 'UTF-8'),
+        htmlspecialchars($endpoint, ENT_QUOTES, 'UTF-8'),
         htmlspecialchars($cfg['site_id'], ENT_QUOTES, 'UTF-8'),
         htmlspecialchars($cfg['default_zone_id'], ENT_QUOTES, 'UTF-8'),
         htmlspecialchars($cfg['cmp_mode'], ENT_QUOTES, 'UTF-8'),

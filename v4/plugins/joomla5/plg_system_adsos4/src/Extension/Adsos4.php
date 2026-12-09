@@ -86,14 +86,17 @@ final class Adsos4 extends CMSPlugin
         if ($cfg['display_origin'] === '' || $cfg['zone_id'] === '') {
             return;
         }
-        $doc  = $this->getApplication()->getDocument();
-        $base = $cfg['anti_adblock_proxy'] ? '/index.php?option=com_ajax&plugin=adsos4&group=system&format=raw&path=/sdk/adsos4-universal.js' : ($cfg['display_origin'] . '/sdk/adsos4-universal.js');
-        $attrs = [
-            'data-site'   => $cfg['site_id'],
-            'data-zone'   => $cfg['zone_id'],
-            'data-cmp'    => $cfg['cmp_mode'],
-            'data-locale' => $cfg['locale'],
-            'data-format' => $cfg['format'],
+        $doc      = $this->getApplication()->getDocument();
+        $proxyEp  = '/index.php?option=com_ajax&plugin=adsos4&group=system&format=raw&path=';
+        $endpoint = $cfg['anti_adblock_proxy'] ? $proxyEp : $cfg['display_origin'];
+        $base     = $cfg['anti_adblock_proxy'] ? ($proxyEp . '/sdk/adsos4-universal.js') : ($cfg['display_origin'] . '/sdk/adsos4-universal.js');
+        $attrs    = [
+            'data-endpoint' => $endpoint,
+            'data-site'     => $cfg['site_id'],
+            'data-zone'     => $cfg['zone_id'],
+            'data-cmp'      => $cfg['cmp_mode'],
+            'data-locale'   => $cfg['locale'],
+            'data-format'   => $cfg['format'],
         ];
         if ($cfg['brand_id'] !== '') {
             $attrs['data-brand'] = $cfg['brand_id'];

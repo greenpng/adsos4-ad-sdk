@@ -1,6 +1,7 @@
 /* AdsOS 4.0 Halo 2.x Proxy & /ads.txt Handler (MIT License) */
 package run.halo.adsos4;
 
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -10,41 +11,195 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.Map;
 import java.util.Set;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import javax.net.ssl.SSLContext;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.server.reactive.ServerHttpRequest;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.reactive.function.server.ServerRequest;
+import org.springframework.web.reactive.function.server.ServerResponse;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import run.halo.app.plugin.ReactiveSettingFetcher;
 
-// Reference strict-TLS WebFilter / RouterFunction implementation for /apis/adsos4.run/v1alpha1/proxy/{*path}.
-public final class Adsos4HaloProxy {
+@RestController
+public class Adsos4HaloProxy {
   public static final String LICENSE = "MIT";
   public static final String PROXY_ROUTE = "/apis/adsos4.run/v1alpha1/proxy/{*path}";
+  private static final String PROXY_PREFIX = "/apis/adsos4.run/v1alpha1/proxy";
   private static final Set<String> ALLOWED_METHODS = Set.of("GET", "POST", "OPTIONS");
-  private static final Set<String> ALLOWED_PATHS = Set.of(
-      "/v1/ad/request",
-      "/v1/ad/url",
-      "/v1/bid",
-      "/v1/events",
-      "/v1/events/batch",
-      "/v1/imp",
-      "/v1/view",
-      "/v1/click",
-      "/v1/track/click",
-      "/v1/sdk/config",
-      "/sdk/adsos.js",
-      "/sdk/adsos-vast.js",
-      "/sdk/adsos4-universal.js",
-      "/sdk/adsos-rt.js",
-      "/sdk/adsos-cmp.js",
-      "/sdk/adsos-verify-wrapper.js",
-      "/v1/vast",
-      "/v1/ad/vast",
-      "/v1/reservations/release",
-      "/v1/verification/events",
-      "/v1/spc",
-      "/v1/why-this-ad",
-      "/v1/public/ad-feedback",
-      "/v1/public/cmp/receipt");
+  private static final Map<String, String> ALLOWED_CONTENT_TYPES = Map.ofEntries(
+      Map.entry("/v1/ad/request", "application/json"),
+      Map.entry("/v1/ad/url", "application/json"),
+      Map.entry("/v1/bid", "application/json"),
+      Map.entry("/v1/events", "application/json"),
+      Map.entry("/v1/events/batch", "application/json"),
+      Map.entry("/v1/imp", "application/json"),
+      Map.entry("/v1/view", "application/json"),
+      Map.entry("/v1/click", "application/json"),
+      Map.entry("/v1/track/click", "application/json"),
+      Map.entry("/v1/sdk/config", "application/json"),
+      Map.entry("/sdk/adsos.js", "application/javascript; charset=utf-8"),
+      Map.entry("/sdk/adsos-vast.js", "application/javascript; charset=utf-8"),
+      Map.entry("/sdk/adsos4-universal.js", "application/javascript; charset=utf-8"),
+      Map.entry("/sdk/adsos-rt.js", "application/javascript; charset=utf-8"),
+      Map.entry("/sdk/adsos-cmp.js", "application/javascript; charset=utf-8"),
+      Map.entry("/sdk/adsos-verify-wrapper.js", "application/javascript; charset=utf-8"),
+      Map.entry("/v1/vast", "application/xml; charset=utf-8"),
+      Map.entry("/v1/ad/vast", "application/xml; charset=utf-8"),
+      Map.entry("/v1/reservations/release", "application/json"),
+      Map.entry("/v1/verification/events", "application/json"),
+      Map.entry("/v1/spc", "application/json"),
+      Map.entry("/v1/why-this-ad", "text/html; charset=utf-8"),
+      Map.entry("/v1/public/ad-feedback", "application/json"),
+      Map.entry("/v1/public/cmp/receipt", "application/json"));
+  private static final Set<String> ALLOWED_PATHS = ALLOWED_CONTENT_TYPES.keySet();
+
+  private final ReactiveSettingFetcher settingFetcher;
+
+  @Autowired
+  public Adsos4HaloProxy(ReactiveSettingFetcher settingFetcher) {
+    this.settingFetcher = settingFetcher;
+  }
+
+  private static String normalizeProxyPath(String rawPath, String rawQuery) {
+    String p = rawPath == null ? "" : rawPath.trim();
+    if (!p.startsWith("/")) {
+      p = "/" + p;
+    }
+    if (rawQuery != null && !rawQuery.isEmpty() && !p.contains("?")) {
+      return p + "?" + rawQuery;
+    }
+    return p;
+  }
+
+  private Mono<ResponseEntity<String>> executeProxy(
+      String method,
+      String pathAndQuery,
+      String forwardedFor,
+      String forwardedUa,
+      String body) {
+    return settingFetcher.get("basic")
+        .flatMap(basic -> {
+          boolean antiAdblock = basic.path("antiAdblockProxy").asBoolean(true);
+          String displayOrigin = basic.path("displayOrigin").asText("").replaceAll("/+$", "");
+          if (!antiAdblock) {
+            return Mono.just(ResponseEntity.status(403)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"ok\":false,\"error\":\"proxy_disabled\"}"));
+          }
+          if (displayOrigin.isEmpty()) {
+            return Mono.just(ResponseEntity.status(503)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"ok\":false,\"error\":\"proxy_unconfigured\"}"));
+          }
+          if ("OPTIONS".equalsIgnoreCase(method)) {
+            return Mono.just(ResponseEntity.noContent().build());
+          }
+          String brandId = basic.path("brandId").asText("");
+          String proxySecret = basic.path("proxySecret").asText("");
+          String siteId = basic.path("siteId").asText("");
+          return Mono.fromCallable(() -> {
+            HttpResponse<String> resp = forwardSigned(
+                displayOrigin,
+                brandId,
+                proxySecret,
+                siteId,
+                forwardedFor,
+                forwardedUa,
+                "",
+                method,
+                pathAndQuery,
+                body);
+            int qIdx = pathAndQuery.indexOf('?');
+            String clean = qIdx >= 0 ? pathAndQuery.substring(0, qIdx) : pathAndQuery;
+            String ct = resp.headers().firstValue("Content-Type")
+                .orElse(ALLOWED_CONTENT_TYPES.getOrDefault(clean, "application/json"));
+            return ResponseEntity.status(resp.statusCode())
+                .header("Content-Type", ct)
+                .body(resp.body());
+          }).subscribeOn(Schedulers.boundedElastic());
+        })
+        .onErrorResume(IllegalArgumentException.class, err -> {
+          int status = "method_not_allowed".equals(err.getMessage()) ? 405 : 403;
+          return Mono.just(ResponseEntity.status(status)
+              .contentType(MediaType.APPLICATION_JSON)
+              .body("{\"ok\":false,\"error\":\"" + err.getMessage() + "\"}"));
+        })
+        .onErrorResume(err -> Mono.just(ResponseEntity.status(502)
+            .contentType(MediaType.APPLICATION_JSON)
+            .body("{\"ok\":false,\"error\":\"upstream_error\"}")));
+  }
+
+  @RequestMapping(
+      path = PROXY_ROUTE,
+      method = {RequestMethod.GET, RequestMethod.POST, RequestMethod.OPTIONS})
+  public Mono<ResponseEntity<String>> proxy(
+      @PathVariable("path") String path,
+      ServerHttpRequest request,
+      @RequestBody(required = false) Mono<String> bodyMono) {
+    String method = request.getMethod() != null ? request.getMethod().name() : "GET";
+    String pathAndQuery = normalizeProxyPath(path, request.getURI().getRawQuery());
+    InetSocketAddress remote = request.getRemoteAddress();
+    String fwdFor = remote != null && remote.getAddress() != null ? remote.getAddress().getHostAddress() : "";
+    String fwdUa = request.getHeaders().getFirst("User-Agent");
+    Mono<String> body = bodyMono != null ? bodyMono.defaultIfEmpty("") : Mono.just("");
+    return body.flatMap(b -> executeProxy(method, pathAndQuery, fwdFor, fwdUa == null ? "" : fwdUa, b));
+  }
+
+  public Mono<ServerResponse> handleRouterRequest(ServerRequest request) {
+    String rawFull = request.path();
+    String subPath = rawFull.startsWith(PROXY_PREFIX)
+        ? rawFull.substring(PROXY_PREFIX.length())
+        : request.pathVariables().getOrDefault("path", "");
+    String pathAndQuery = normalizeProxyPath(subPath, request.uri().getRawQuery());
+    String method = request.methodName();
+    String fwdFor = request.remoteAddress()
+        .map(addr -> addr.getAddress() != null ? addr.getAddress().getHostAddress() : "")
+        .orElse("");
+    String fwdUa = request.headers().firstHeader("User-Agent");
+    return request.bodyToMono(String.class)
+        .defaultIfEmpty("")
+        .flatMap(b -> executeProxy(method, pathAndQuery, fwdFor, fwdUa == null ? "" : fwdUa, b))
+        .flatMap(entity -> {
+          ServerResponse.BodyBuilder builder = ServerResponse.status(entity.getStatusCode());
+          String ct = entity.getHeaders().getFirst("Content-Type");
+          if (ct != null && !ct.isEmpty()) {
+            builder.header("Content-Type", ct);
+          }
+          String respBody = entity.getBody();
+          return respBody == null ? builder.build() : builder.bodyValue(respBody);
+        });
+  }
+
+  @GetMapping(path = "/ads.txt", produces = MediaType.TEXT_PLAIN_VALUE)
+  public Mono<ResponseEntity<String>> adsTxt() {
+    return settingFetcher.get("basic")
+        .flatMap(basic -> Mono.fromCallable(() -> syncAdsTxt(
+                basic.path("publisherApiOrigin").asText(""),
+                basic.path("displayOrigin").asText(""),
+                basic.path("brandId").asText(""),
+                basic.path("siteId").asText("")))
+            .subscribeOn(Schedulers.boundedElastic()))
+        .map(txt -> ResponseEntity.ok().contentType(MediaType.TEXT_PLAIN).body(txt))
+        .onErrorReturn(ResponseEntity.ok().contentType(MediaType.TEXT_PLAIN).body(""));
+  }
+
+  public Mono<ServerResponse> handleAdsTxtRequest(ServerRequest request) {
+    return adsTxt().flatMap(entity -> ServerResponse.ok()
+        .contentType(MediaType.TEXT_PLAIN)
+        .bodyValue(entity.getBody() == null ? "" : entity.getBody()));
+  }
 
   public static String signProxyCanonical(
       String secret,

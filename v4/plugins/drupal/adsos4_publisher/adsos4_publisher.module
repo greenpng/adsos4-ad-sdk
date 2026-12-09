@@ -49,6 +49,7 @@ function adsos4_publisher_page_attachments(array &$attachments): void {
   $attrs = [
     'async' => TRUE,
     'src' => $base . '/sdk/adsos4-universal.js',
+    'data-endpoint' => $base,
     'data-site' => $cfg['site_id'],
     'data-zone' => $zoneId,
     'data-cmp' => $cfg['cmp_mode'],

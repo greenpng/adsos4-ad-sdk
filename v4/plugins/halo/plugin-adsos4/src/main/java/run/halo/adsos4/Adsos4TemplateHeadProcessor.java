@@ -34,6 +34,7 @@ public class Adsos4TemplateHeadProcessor implements TemplateHeadProcessor {
     String base = antiAdblockProxy ? "/apis/adsos4.run/v1alpha1/proxy" : cleanOrigin;
     StringBuilder sb = new StringBuilder();
     sb.append("<script async src=\"").append(escapeAttr(base)).append("/sdk/adsos4-universal.js\"");
+    sb.append(" data-endpoint=\"").append(escapeAttr(base)).append("\"");
     if (brandId != null && !brandId.isEmpty()) {
       sb.append(" data-brand=\"").append(escapeAttr(brandId)).append("\"");
     }

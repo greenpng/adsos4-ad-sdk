@@ -149,3 +149,133 @@ test('Cocos Creator SDK multi-brand, render-gated impression, click, feedback, C
     srv.close();
   }
 });
+
+test('Cocos Creator AdsosBannerView stops TOUCH_END propagation on WhyThisAd, DoNotSell, ReportMute, and CloseAd', async () => {
+  const prevCc = (globalThis as any).cc;
+  const createdNodes: Record<string, any> = {};
+  class MockNode {
+    name: string;
+    children: MockNode[] = [];
+    handlers: Record<string, Array<(ev?: any) => void>> = {};
+    active = true;
+    constructor(name: string) {
+      this.name = name;
+      createdNodes[name] = this;
+    }
+    addComponent() { return {}; }
+    addChild(c: MockNode) { this.children.push(c); }
+    on(ev: string, fn: (e?: any) => void) {
+      if (!this.handlers[ev]) this.handlers[ev] = [];
+      this.handlers[ev].push(fn);
+    }
+    destroy() {}
+  }
+
+  let clickCount = 0;
+  let whyCount = 0;
+  let dnsCount = 0;
+  let closeCount = 0;
+  let feedbackPosts = 0;
+
+  const srv = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      if (req.url === '/v1/ad/request') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          ok: true,
+          decision: {
+            requestId: 'req_prop',
+            campaignId: 'cmp_prop',
+            creativeId: 'cr_prop',
+            landingUrl: 'https://advertiser.example/prop',
+            compliance: {
+              ad_label_required: true,
+              ad_label_text: 'Ad',
+              one_click_close_required: true,
+              why_this_ad_required: true,
+              why_this_ad_url: 'https://dsa.example/why',
+              do_not_sell_link: true,
+            },
+            trackers: {
+              impression: 'https://ads.example/v1/imp?rid=req_prop&exp=1999999999&sig=i',
+              viewability: 'https://ads.example/v1/view?rid=req_prop&exp=1999999999&sig=v',
+              click: 'https://ads.example/v1/click?rid=req_prop&exp=1999999999&sig=c',
+            },
+          },
+        }));
+        return;
+      }
+      if (req.url === '/v1/public/ad-feedback') {
+        feedbackPosts++;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{"ok":true}');
+    });
+  });
+
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  (globalThis as any).cc = {
+    Node: Object.assign(MockNode, { EventType: { TOUCH_END: 'touch-end' } }),
+    Label: class {},
+    Button: class {},
+    sys: { openURL() {} },
+  };
+  try {
+    const port = (srv.address() as { port: number }).port;
+    const client = new AdsosClient({ endpoint: `http://127.0.0.1:${port}` });
+
+    const dispatchChildTouch = (nodeName: string) => {
+      const node = createdNodes[nodeName];
+      assert.ok(node, `missing cc.Node ${nodeName}`);
+      const rootNode = createdNodes.AdsosBannerRoot;
+      assert.ok(rootNode, 'missing AdsosBannerRoot');
+      let stopCalls = 0;
+      const ev = {
+        propagationStopped: false,
+        stopPropagation() { stopCalls++; this.propagationStopped = true; },
+      };
+      for (const fn of node.handlers['touch-end'] || []) fn(ev);
+      assert.equal(ev.propagationStopped, true, `${nodeName} must set event.propagationStopped = true`);
+      assert.ok(stopCalls >= 1, `${nodeName} must call event.stopPropagation()`);
+      // Even if a test harness dispatches to root afterward, root must not fire handleClick.
+      if (!ev.propagationStopped) {
+        for (const fn of rootNode.handlers['touch-end'] || []) fn(ev);
+      } else {
+        for (const fn of rootNode.handlers['touch-end'] || []) fn(ev);
+      }
+    };
+
+    const banner1 = new AdsosBannerView(client, {
+      onClick: () => { clickCount++; },
+      onWhyThisAd: () => { whyCount++; },
+      onDoNotSell: () => { dnsCount++; },
+      onClose: () => { closeCount++; },
+    });
+    await banner1.load({ siteId: 's1', zoneId: 'z1', consent: { region: 'NONE' } });
+    dispatchChildTouch('WhyThisAd');
+    dispatchChildTouch('DoNotSell');
+    dispatchChildTouch('CloseAd');
+    for (let i = 0; i < 20 && closeCount === 0; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(whyCount, 1);
+    assert.equal(dnsCount, 1);
+    assert.equal(closeCount, 1);
+    assert.equal(clickCount, 0, 'compliance taps must never trigger root click handler');
+
+    const banner2 = new AdsosBannerView(client, { onClick: () => { clickCount++; } });
+    await banner2.load({ siteId: 's1', zoneId: 'z1', consent: { region: 'NONE' } });
+    dispatchChildTouch('ReportMute');
+    for (let i = 0; i < 20 && feedbackPosts === 0; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(feedbackPosts, 1);
+    assert.equal(clickCount, 0, 'ReportMute tap must never trigger root click handler');
+  } finally {
+    if (prevCc === undefined) delete (globalThis as any).cc;
+    else (globalThis as any).cc = prevCc;
+    srv.close();
+  }
+});

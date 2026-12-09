@@ -26,7 +26,7 @@ Future<({HttpServer server, List<_RecordedReq> requests, Uri endpoint})> _startM
     final parsed = raw.isEmpty ? <String, dynamic>{} : (jsonDecode(raw) as Map<String, dynamic>);
     requests.add(_RecordedReq(req.method, req.uri.path, parsed));
     req.response.headers.contentType = ContentType.json;
-    if (req.uri.path == '/v1/ad/request') {
+    if (req.uri.path == '/v1/ad/request' || req.uri.path == '/wp-json/adsos4/v1/proxy/v1/ad/request') {
       if (adStatus == 204) {
         req.response.statusCode = 204;
         await req.response.close();
@@ -170,6 +170,33 @@ void main() {
         expect(res, isNull);
       } finally {
         await noFill.server.close(force: true);
+      }
+
+      // Proxy path prefix preservation (e.g. /wp-json/adsos4/v1/proxy)
+      final proxyMock = await _startMockServer();
+      try {
+        final proxyBase = proxyMock.endpoint.replace(path: '/wp-json/adsos4/v1/proxy');
+        final proxyClient = AdsosClient(endpoint: proxyBase);
+        final dec = await proxyClient.requestAd(
+          siteId: 's_px',
+          zoneId: 'z_px',
+          deviceType: 'mobile',
+          consent: proxyClient.consent('NONE'),
+        );
+        expect(dec, isNotNull);
+        expect(proxyMock.requests.last.path, '/wp-json/adsos4/v1/proxy/v1/ad/request');
+        await proxyClient.trackImpression(dec!, rendered: true);
+        expect(proxyMock.requests.last.path, '/wp-json/adsos4/v1/proxy/v1/events/batch');
+        await proxyClient.reportAdFeedback(decision: dec, reasonCode: 'misleading', action: 'report');
+        expect(proxyMock.requests.last.path, '/wp-json/adsos4/v1/proxy/v1/public/ad-feedback');
+        await proxyClient.submitCmpReceipt(siteId: 's_px', consentMode: 'custom');
+        expect(proxyMock.requests.last.path, '/wp-json/adsos4/v1/proxy/v1/public/cmp/receipt');
+        await proxyClient.releaseOnNoRender(dec, reason: 'test_release');
+        expect(proxyMock.requests.last.path, '/wp-json/adsos4/v1/proxy/v1/reservations/release');
+        final vastUri = proxyClient.buildVastUri(siteId: 's_px', zoneId: 'z_px');
+        expect(vastUri.path, '/wp-json/adsos4/v1/proxy/v1/vast');
+      } finally {
+        await proxyMock.server.close(force: true);
       }
     }, _DirectHttpOverrides());
   });
