@@ -36,6 +36,8 @@ function adsos4_get_settings(): array {
 		'default_zone_id'      => '',
 		'brand_id'             => '',
 		'proxy_secret'         => '',
+		'tracker_id'           => '',
+		'tracker_secret'       => '',
 		'locale'               => 'auto',
 		'cmp_enabled'          => true,
 		'cmp_mode'             => 'auto',
@@ -610,19 +612,58 @@ function adsos4_woo_conversion_hook( $order_id ): void {
 	if ( '' === $origin ) {
 		return;
 	}
-	$headers = array( 'Content-Type' => 'application/json' );
-	if ( '' !== (string) $settings['brand_id'] ) {
-		$headers['X-AdsOS-Brand-ID'] = sanitize_text_field( (string) $settings['brand_id'] );
+	$brand_id = sanitize_text_field( (string) $settings['brand_id'] );
+	$headers  = array( 'Content-Type' => 'application/json' );
+	if ( '' !== $brand_id ) {
+		$headers['X-AdsOS-Brand-ID'] = $brand_id;
 	}
+	$visitor_id = '';
+	if ( isset( $_COOKIE['adsos_vid'] ) ) {
+		$visitor_id = sanitize_text_field( wp_unslash( (string) $_COOKIE['adsos_vid'] ) );
+	}
+	if ( '' === $visitor_id ) {
+		$visitor_id = 'wc_order_' . (string) $order_id;
+	}
+	$rt_payload = array(
+		'brand_id'   => $brand_id,
+		'visitor_id' => $visitor_id,
+		'event_type' => 'purchase',
+		'order_id'   => (string) $order_id,
+	);
 	wp_remote_post(
-		$origin . '/v1/events/batch',
+		$origin . '/v1/retargeting/event',
 		array(
 			'timeout'     => 3,
 			'redirection' => 0,
 			'sslverify'   => true,
 			'headers'     => $headers,
-			'body'        => wp_json_encode( array( 'order_id' => (string) $order_id, 'event' => 'purchase' ) ),
+			'body'        => wp_json_encode( $rt_payload ),
 		)
 	);
+	$click_id       = isset( $_COOKIE['adsos_click_id'] ) ? sanitize_text_field( wp_unslash( (string) $_COOKIE['adsos_click_id'] ) ) : '';
+	$tracker_secret = trim( (string) $settings['tracker_secret'] );
+	$tracker_id     = trim( (string) $settings['tracker_id'] );
+	if ( '' !== $click_id && '' !== $tracker_secret && '' !== $tracker_id ) {
+		$pb_headers                     = $headers;
+		$pb_headers['X-Tracker-Secret'] = $tracker_secret;
+		wp_remote_post(
+			$origin . '/v1/s2s/postback',
+			array(
+				'timeout'     => 3,
+				'redirection' => 0,
+				'sslverify'   => true,
+				'headers'     => $pb_headers,
+				'body'        => wp_json_encode(
+					array(
+						'tracker_id' => $tracker_id,
+						'click_id'   => $click_id,
+						'tx_id'      => 'wc_' . (string) $order_id,
+						'order_id'   => (string) $order_id,
+						'event_type' => 'purchase',
+					)
+				),
+			)
+		);
+	}
 }
 add_action( 'woocommerce_thankyou', 'adsos4_woo_conversion_hook' );

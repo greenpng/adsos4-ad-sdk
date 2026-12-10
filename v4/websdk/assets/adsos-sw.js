@@ -13,11 +13,14 @@ function isSafeOpenURL(raw) {
 
 function sendPushEventBeacon(apiBase, brandId, deliveryId, ev) {
   if (!deliveryId) return Promise.resolve();
-  var base = String(apiBase || '').replace(/\/$/, '');
+  var fallbackOrigin = (typeof self !== 'undefined' && self.location && self.location.origin) ? self.location.origin : '';
+  var base = String(apiBase || fallbackOrigin || '').replace(/\/$/, '');
   var url = base + '/v1/push/event';
+  var headers = { 'Content-Type': 'application/json' };
+  if (brandId) headers['X-AdsOS-Brand-ID'] = brandId;
   return fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: headers,
     body: JSON.stringify({
       brand_id: brandId || '',
       delivery_id: deliveryId,
@@ -37,17 +40,20 @@ self.addEventListener('push', function (event) {
     }
   }
   var title = data.title || 'Sponsored Notification';
+  var deliveryId = data.delivery_id || data.deliveryId || '';
+  var brandId = data.brand_id || data.brandId || '';
+  var apiBase = data.api_base || data.apiBase || (self.location && self.location.origin ? self.location.origin : '');
   var options = {
     body: data.body || '',
     icon: data.icon || data.icon_url || undefined,
     data: {
-      delivery_id: data.delivery_id || '',
-      campaign_id: data.campaign_id || '',
-      brand_id: data.brand_id || '',
-      click_url: data.click_url || '',
-      api_base: data.api_base || '',
+      delivery_id: deliveryId,
+      campaign_id: data.campaign_id || data.campaignId || '',
+      brand_id: brandId,
+      click_url: data.click_url || data.clickUrl || '',
+      api_base: apiBase,
     },
-    tag: data.delivery_id || data.campaign_id || 'adsos-push',
+    tag: deliveryId || data.campaign_id || 'adsos-push',
   };
   event.waitUntil(
     self.registration.showNotification(title, options).then(function () {

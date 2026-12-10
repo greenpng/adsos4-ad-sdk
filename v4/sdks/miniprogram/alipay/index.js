@@ -169,7 +169,7 @@ async function trackEvent(cfg, decision, eventType, opts) {
     event_type: eventType,
     exp: proof.exp,
     sig: proof.sig,
-    publisher_type: o.publisherType || 'mini_program'
+    publisher_type: o.publisherType || 'mini_app'
   };
   if (eventType === 'impression') ev.rendered = o.rendered !== false;
   if (eventType === 'viewability') {

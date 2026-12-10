@@ -102,7 +102,7 @@ export interface Decision {
   passback_html?: string;
   reason?: string;
   compliance?: ComplianceDecision;
-  trackers: { impression: string; viewability: string; click: string };
+  trackers: { impression: string; viewability: string; click: string; progress?: string; complete?: string };
 }
 
 export interface CocosClientConfig {
@@ -278,7 +278,9 @@ export class AdsosClient {
 
   async trackVastComplete(decision: Decision, completionPctBps = 10000): Promise<number> {
     if (decision.passback) return 204;
-    const proof = parseTrackerProof(decision.trackers.viewability || decision.trackers.impression);
+    const proof = parseTrackerProof(
+      decision.trackers.progress || decision.trackers.complete || decision.trackers.viewability || decision.trackers.impression,
+    );
     const resp = await this.fetchImpl(`${this.endpoint}/v1/events/batch`, {
       method: 'POST',
       headers: this.buildHeaders(),
