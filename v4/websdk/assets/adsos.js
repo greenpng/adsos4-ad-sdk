@@ -895,18 +895,23 @@
         if (ttcMs !== null && ttcMs >= 0) evObj.time_to_click_ms = Math.round(ttcMs);
         var batchPayload = JSON.stringify({ events: [evObj] });
         var fetchFn = o.fetchImpl || cfg.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+        var batchSent = false;
         if (fetchFn && evObj.request_id && evObj.sig) {
           var reqHeaders = { 'content-type': 'application/json' };
           if (probeSessionId) reqHeaders['X-Adsos-Probe-Session'] = String(probeSessionId);
           reqHeaders['X-Adsos-Sealed-Evidence'] = String(sealedEvidence);
           try {
             void fetchFn(batchUrl, { method: 'POST', headers: reqHeaders, body: batchPayload, keepalive: true });
+            batchSent = true;
           } catch (_) {}
         } else if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function' && evObj.request_id && evObj.sig) {
           try {
-            navigator.sendBeacon(batchUrl, new Blob([batchPayload], { type: 'application/json' }));
+            batchSent = navigator.sendBeacon(batchUrl, new Blob([batchPayload], { type: 'application/json' })) === true;
           } catch (_) {}
         }
+        // The batch event records this click; the navigation must only redirect,
+        // otherwise both requests race to record the same eid.
+        if (batchSent) parsed.searchParams.set('evidence_via', 'batch');
       } else {
         parsed.searchParams.set('sealed_evidence', String(sealedEvidence));
       }

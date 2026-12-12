@@ -19,14 +19,11 @@ function adsos4_publisher_get_settings(): array {
   $defaultZone = (string) ($cfg->get('default_zone_id') ?: $cfg->get('zone_id') ?: '');
   $cmpEnabled = $cfg->get('cmp_enabled') !== NULL ? (bool) $cfg->get('cmp_enabled') : TRUE;
   $antiAdblock = $cfg->get('anti_adblock_proxy') !== NULL ? (bool) $cfg->get('anti_adblock_proxy') : TRUE;
-  $proxySecret = (string) ($cfg->get('proxy_secret') ?: '');
-  if ($proxySecret === '') {
-    $bundled = adsos4_publisher_bundled_config();
-    $proxySecret = (string) ($bundled['proxy_secret'] ?? '');
-  }
+  $configuredKey = (string) ($cfg->get('proxy_secret') ?: '');
+  $signingKey = $configuredKey !== '' ? $configuredKey : (string) (adsos4_publisher_bundled_config()['proxy_secret'] ?? '');
   return [
     'brand_id' => (string) ($cfg->get('brand_id') ?: ''),
-    'proxy_secret' => $proxySecret,
+    'proxy_secret' => $signingKey,
     'site_id' => (string) ($cfg->get('site_id') ?: ''),
     'default_zone_id' => $defaultZone,
     'display_origin' => rtrim((string) ($cfg->get('display_origin') ?: ''), '/'),

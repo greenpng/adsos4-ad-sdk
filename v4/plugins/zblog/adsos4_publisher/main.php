@@ -48,8 +48,7 @@ if (isset($_SERVER['REQUEST_METHOD']) && strtoupper((string) $_SERVER['REQUEST_M
     if (function_exists('CheckIsRefererValid')) {
         CheckIsRefererValid();
     }
-    $csrfToken = (string) ($_POST['csrfToken'] ?? '');
-    if (isset($zbp) && method_exists($zbp, 'ValidToken') && !$zbp->ValidToken($csrfToken)) {
+    if (isset($zbp) && method_exists($zbp, 'ValidToken') && !$zbp->ValidToken((string) ($_POST['csrfToken'] ?? ''))) {
         http_response_code(403);
         echo 'Invalid CSRF token';
         exit;
@@ -58,10 +57,9 @@ if (isset($_SERVER['REQUEST_METHOD']) && strtoupper((string) $_SERVER['REQUEST_M
         $cfg = $zbp->Config('adsos4_publisher');
         $cfg->display_origin = rtrim(trim((string) ($_POST['display_origin'] ?? '')), '/');
         $cfg->publisher_api_origin = rtrim(trim((string) ($_POST['publisher_api_origin'] ?? '')), '/');
-        $cfg->brand_id = trim((string) ($_POST['brand_id'] ?? ''));
-        $cfg->proxy_secret = trim((string) ($_POST['proxy_secret'] ?? ''));
-        $cfg->site_id = trim((string) ($_POST['site_id'] ?? ''));
-        $cfg->default_zone_id = trim((string) ($_POST['default_zone_id'] ?? ''));
+        foreach (['brand_id', 'proxy_secret', 'site_id', 'default_zone_id'] as $field) {
+            $cfg->$field = trim((string) ($_POST[$field] ?? ''));
+        }
         $cfg->format = trim((string) ($_POST['format'] ?? 'banner'));
         $cfg->locale = trim((string) ($_POST['locale'] ?? 'auto'));
         $cfg->cmp_enabled = !empty($_POST['cmp_enabled']);
@@ -73,13 +71,13 @@ if (isset($_SERVER['REQUEST_METHOD']) && strtoupper((string) $_SERVER['REQUEST_M
 }
 
 $s = adsos4_zblog_get_settings();
-$token = isset($zbp) && method_exists($zbp, 'GetToken') ? (string) $zbp->GetToken() : '';
+$formCsrf = isset($zbp) && method_exists($zbp, 'GetToken') ? (string) $zbp->GetToken() : '';
 ?>
 <div id="divMain">
   <div class="divHeader">AdsOS 4 Publisher Settings</div>
   <div id="divMain2">
     <form method="post" action="">
-      <input type="hidden" name="csrfToken" value="<?php echo htmlspecialchars($token, ENT_QUOTES, 'UTF-8'); ?>" />
+      <input type="hidden" name="csrfToken" value="<?php echo htmlspecialchars($formCsrf, ENT_QUOTES, 'UTF-8'); ?>" />
       <table class="tableFull tableBorder">
         <tr><td>Display Origin URL</td><td><input type="url" name="display_origin" value="<?php echo htmlspecialchars($s['display_origin'], ENT_QUOTES, 'UTF-8'); ?>" style="width:420px" /></td></tr>
         <tr><td>Publisher API Origin URL</td><td><input type="url" name="publisher_api_origin" value="<?php echo htmlspecialchars($s['publisher_api_origin'], ENT_QUOTES, 'UTF-8'); ?>" style="width:420px" /></td></tr>

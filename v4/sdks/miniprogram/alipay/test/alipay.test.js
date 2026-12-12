@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const { randomUUID } = require('node:crypto');
 const aliSdk = require('../index.js');
 
 test('Alipay Mini-Program SDK sends X-AdsOS-Brand-ID, alipay_auth attestation, and PIPL consent', async () => {
@@ -41,13 +42,15 @@ test('Alipay Mini-Program SDK sends X-AdsOS-Brand-ID, alipay_auth attestation, a
       const r = await fetch(opts.url, { method: opts.method, headers: opts.headers, body: JSON.stringify(opts.body) });
       return { status: r.status, body: await r.text() };
     };
+    const authToken = randomUUID();
     const res = await aliSdk.requestAd(
       { endpoint: `http://127.0.0.1:${port}`, brandId: 'br_ali', request: reqAdapter },
-      { siteId: 's_ali', zoneId: 'z_ali', authToken: 'ali_tok_99', consent: { region: 'PIPL', piplConsent: true, piplCrossBorderConsent: true } }
+      { siteId: 's_ali', zoneId: 'z_ali', authToken, consent: { region: 'PIPL', piplConsent: true, piplCrossBorderConsent: true } }
     );
     assert.equal(res.filled, true);
     assert.equal(seen[0].brand, 'br_ali');
     assert.equal(seen[0].body.device.attestation.kind, 'alipay_auth');
+    assert.equal(seen[0].body.device.attestation.token, authToken);
     assert.equal(seen[0].body.consent.piplCrossBorderConsent, true);
     const vast = await aliSdk.requestVast({ endpoint: `http://127.0.0.1:${port}`, brandId: 'br_ali', request: reqAdapter }, { siteId: 's_ali', zoneId: 'z_ali' });
     assert.equal(vast.status, 200);

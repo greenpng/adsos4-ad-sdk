@@ -49,11 +49,15 @@ after_initialize do
       ''
     end
 
+    def self.proxy_secret
+      SiteSetting.adsos4_proxy_secret.presence || bundled_proxy_secret
+    end
+
     def self.settings_snapshot
       default_zone = SiteSetting.adsos4_default_zone_id.presence || SiteSetting.adsos4_zone_id.to_s
       {
         brand_id: SiteSetting.adsos4_brand_id.to_s,
-        proxy_secret: SiteSetting.adsos4_proxy_secret.presence || bundled_proxy_secret,
+        proxy_secret:,
         site_id: SiteSetting.adsos4_site_id.to_s,
         default_zone_id: default_zone,
         display_origin: SiteSetting.adsos4_display_origin.to_s.sub(%r{/+$}, ''),
@@ -118,7 +122,6 @@ after_initialize do
         fwd_for = request.remote_ip.to_s.strip
         fwd_ua = request.user_agent.to_s.strip[0, 512]
         ts = Time.now.to_i.to_s
-        secret = (SiteSetting.adsos4_proxy_secret.presence || Adsos4Discourse.bundled_proxy_secret).to_s.strip
 
         req['Content-Type'] = 'application/json' if method == 'POST'
         req['X-AdsOS-Brand-ID'] = brand_id unless brand_id.empty?
@@ -129,9 +132,9 @@ after_initialize do
         end
         req['X-AdsOS-Proxy-Site-ID'] = site_id
         req['X-AdsOS-Proxy-Timestamp'] = ts
-        if !secret.empty? && !fwd_for.empty?
+        if !fwd_for.empty? && (signing_key = Adsos4Discourse.proxy_secret.to_s.strip).present?
           canonical = "#{ts}\n#{site_id}\n#{fwd_for}\n#{fwd_ua}\n#{method}\n#{request_uri}"
-          req['X-AdsOS-Proxy-Signature'] = OpenSSL::HMAC.hexdigest('SHA256', secret, canonical)
+          req['X-AdsOS-Proxy-Signature'] = OpenSSL::HMAC.hexdigest('SHA256', signing_key, canonical)
         end
 
         req.body = request.raw_post if method == 'POST'

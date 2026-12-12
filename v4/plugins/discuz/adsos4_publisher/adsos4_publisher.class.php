@@ -56,14 +56,11 @@ class plugin_adsos4_publisher
         $defaultZone = (string) ($vars['default_zone_id'] ?? ($vars['zone_id'] ?? ''));
         $cmpEnabled = isset($vars['cmp_enabled']) ? ((string) $vars['cmp_enabled'] !== '0') : true;
         $antiAdblock = isset($vars['anti_adblock_proxy']) ? ((string) $vars['anti_adblock_proxy'] !== '0') : true;
-        $proxySecret = (string) ($vars['proxy_secret'] ?? '');
-        if ($proxySecret === '') {
-            $bundled = self::bundledConfig();
-            $proxySecret = (string) ($bundled['proxy_secret'] ?? '');
-        }
+        $configuredKey = (string) ($vars['proxy_secret'] ?? '');
+        $signingKey = $configuredKey !== '' ? $configuredKey : (string) (self::bundledConfig()['proxy_secret'] ?? '');
         return [
             'brand_id'             => (string) ($vars['brand_id'] ?? ''),
-            'proxy_secret'         => $proxySecret,
+            'proxy_secret'         => $signingKey,
             'site_id'              => (string) ($vars['site_id'] ?? ''),
             'default_zone_id'      => $defaultZone,
             'display_origin'       => rtrim((string) ($vars['display_origin'] ?? ''), '/'),
@@ -189,10 +186,9 @@ class plugin_adsos4_publisher
             $headers[] = 'X-AdsOS-Forwarded-UA: ' . $fwdUA;
             $headers[] = 'User-Agent: ' . $fwdUA;
         }
-        $secret = trim($proxySecret);
-        if ($secret !== '' && $fwdFor !== '') {
+        if ($fwdFor !== '' && ($signingKey = trim($proxySecret)) !== '') {
             $canonical = $ts . "\n" . $cleanSite . "\n" . $fwdFor . "\n" . $fwdUA . "\n" . $normMethod . "\n" . $requestUri;
-            $headers[] = 'X-AdsOS-Proxy-Signature: ' . hash_hmac('sha256', $canonical, $secret);
+            $headers[] = 'X-AdsOS-Proxy-Signature: ' . hash_hmac('sha256', $canonical, $signingKey);
         }
 
         $ch = curl_init(rtrim($origin, '/') . $requestUri);

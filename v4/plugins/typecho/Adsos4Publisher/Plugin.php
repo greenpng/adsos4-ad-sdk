@@ -114,20 +114,17 @@ class Plugin implements PluginInterface
         $defaultZone = (string) ($cfg->defaultZoneId ?? ($cfg->zoneId ?? ''));
         $cmpEnabled = isset($cfg->cmpEnabled) ? ((string) $cfg->cmpEnabled !== '0') : true;
         $antiAdblock = isset($cfg->antiAdblockProxy) ? ((string) $cfg->antiAdblockProxy !== '0') : true;
-        $proxySecret = (string) ($cfg->proxySecret ?? '');
-        if ($proxySecret === '') {
-            $bundled = self::bundledConfig();
-            $proxySecret = (string) ($bundled['proxy_secret'] ?? '');
-        }
+        $configuredKey = (string) ($cfg->proxySecret ?? '');
+        $signingKey = $configuredKey !== '' ? $configuredKey : (string) (self::bundledConfig()['proxy_secret'] ?? '');
         return [
             'brand_id'             => (string) ($cfg->brandId ?? ''),
-            'proxy_secret'         => $proxySecret,
+            'proxy_secret'         => $signingKey,
             'site_id'              => (string) ($cfg->siteId ?? ''),
             'default_zone_id'      => $defaultZone,
             'display_origin'       => rtrim((string) ($cfg->displayOrigin ?? ''), '/'),
             'publisher_api_origin' => rtrim((string) ($cfg->publisherApiOrigin ?? ''), '/'),
             'format'               => (string) ($cfg->format ?? 'banner'),
-            'locale'               => (string) ($cfg->locale ?: 'auto'),
+            'locale'               => (string) (($cfg->locale ?? '') ?: 'auto'),
             'cmp_enabled'          => $cmpEnabled,
             'cmp_mode'             => $cmpEnabled ? 'auto' : 'off',
             'anti_adblock_proxy'   => $antiAdblock,
@@ -259,10 +256,9 @@ class Plugin implements PluginInterface
             $headers[] = 'X-AdsOS-Forwarded-UA: ' . $fwdUA;
             $headers[] = 'User-Agent: ' . $fwdUA;
         }
-        $secret = trim($proxySecret);
-        if ($secret !== '' && $fwdFor !== '') {
+        if ($fwdFor !== '' && ($signingKey = trim($proxySecret)) !== '') {
             $canonical = $ts . "\n" . $cleanSite . "\n" . $fwdFor . "\n" . $fwdUA . "\n" . $normMethod . "\n" . $requestUri;
-            $headers[] = 'X-AdsOS-Proxy-Signature: ' . hash_hmac('sha256', $canonical, $secret);
+            $headers[] = 'X-AdsOS-Proxy-Signature: ' . hash_hmac('sha256', $canonical, $signingKey);
         }
 
         $ch = curl_init(rtrim($origin, '/') . $requestUri);

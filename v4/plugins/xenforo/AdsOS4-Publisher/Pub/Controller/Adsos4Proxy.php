@@ -52,14 +52,11 @@ class Adsos4Proxy extends AbstractController
     public static function getSettings(): array
     {
         $opts = \XF::options();
-        $proxySecret = (string) ($opts->adsos4_proxy_secret ?? '');
-        if ($proxySecret === '') {
-            $bundled = self::bundledConfig();
-            $proxySecret = (string) ($bundled['proxy_secret'] ?? '');
-        }
+        $configuredKey = (string) ($opts->adsos4_proxy_secret ?? '');
+        $signingKey = $configuredKey !== '' ? $configuredKey : (string) (self::bundledConfig()['proxy_secret'] ?? '');
         return [
             'brand_id'             => (string) ($opts->adsos4_brand_id ?? ''),
-            'proxy_secret'         => $proxySecret,
+            'proxy_secret'         => $signingKey,
             'site_id'              => (string) ($opts->adsos4_site_id ?? ''),
             'default_zone_id'      => (string) ($opts->adsos4_default_zone_id ?? ($opts->adsos4_zone_id ?? '')),
             'display_origin'       => rtrim((string) ($opts->adsos4_display_origin ?? ''), '/'),
@@ -136,10 +133,9 @@ class Adsos4Proxy extends AbstractController
             $headers['X-AdsOS-Forwarded-UA'] = $fwdUA;
             $headers['User-Agent'] = $fwdUA;
         }
-        $secret = trim($cfg['proxy_secret']);
-        if ($secret !== '' && $fwdFor !== '') {
+        if ($fwdFor !== '' && ($signingKey = trim($cfg['proxy_secret'])) !== '') {
             $canonical = $ts . "\n" . $siteId . "\n" . $fwdFor . "\n" . $fwdUA . "\n" . $method . "\n" . $requestUri;
-            $headers['X-AdsOS-Proxy-Signature'] = hash_hmac('sha256', $canonical, $secret);
+            $headers['X-AdsOS-Proxy-Signature'] = hash_hmac('sha256', $canonical, $signingKey);
         }
 
         $client = \XF::app()->http()->client();

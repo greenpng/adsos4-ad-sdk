@@ -84,10 +84,9 @@ class Adsos4ProxyController extends ControllerBase {
       $headers['X-AdsOS-Forwarded-UA'] = $fwdUA;
       $headers['User-Agent'] = $fwdUA;
     }
-    $secret = trim($cfg['proxy_secret']);
-    if ($secret !== '' && $fwdFor !== '') {
+    if ($fwdFor !== '' && ($signingKey = trim($cfg['proxy_secret'])) !== '') {
       $canonical = $ts . "\n" . $siteId . "\n" . $fwdFor . "\n" . $fwdUA . "\n" . $method . "\n" . $requestUri;
-      $headers['X-AdsOS-Proxy-Signature'] = hash_hmac('sha256', $canonical, $secret);
+      $headers['X-AdsOS-Proxy-Signature'] = hash_hmac('sha256', $canonical, $signingKey);
     }
 
     $client = \Drupal::httpClient();

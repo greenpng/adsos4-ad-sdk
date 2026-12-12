@@ -58,16 +58,13 @@ final class Adsos4 extends CMSPlugin
         $defaultZone = (string) $this->params->get('default_zone_id', '');
         $zoneId      = (string) $this->params->get('zone_id', '');
         $cmpEnabled  = (bool) $this->params->get('cmp_enabled', true);
-        $proxySecret = (string) $this->params->get('proxy_secret', '');
-        if ($proxySecret === '') {
-            $bundled     = self::bundledConfig();
-            $proxySecret = (string) ($bundled['proxy_secret'] ?? '');
-        }
+        $configuredKey = (string) $this->params->get('proxy_secret', '');
+        $signingKey = $configuredKey !== '' ? $configuredKey : (string) (self::bundledConfig()['proxy_secret'] ?? '');
         return [
             'display_origin'       => rtrim((string) $this->params->get('display_origin', ''), '/'),
             'publisher_api_origin' => rtrim((string) $this->params->get('publisher_api_origin', ''), '/'),
             'brand_id'             => (string) $this->params->get('brand_id', ''),
-            'proxy_secret'         => $proxySecret,
+            'proxy_secret'         => $signingKey,
             'site_id'              => (string) $this->params->get('site_id', ''),
             'default_zone_id'      => $defaultZone !== '' ? $defaultZone : $zoneId,
             'zone_id'              => $zoneId !== '' ? $zoneId : $defaultZone,
@@ -203,10 +200,9 @@ final class Adsos4 extends CMSPlugin
             $headers['X-AdsOS-Forwarded-UA'] = $fwdUA;
             $headers['User-Agent']           = $fwdUA;
         }
-        $secret = trim($cfg['proxy_secret']);
-        if ($secret !== '' && $fwdFor !== '') {
+        if ($fwdFor !== '' && ($signingKey = trim($cfg['proxy_secret'])) !== '') {
             $canonical                          = $ts . "\n" . $siteId . "\n" . $fwdFor . "\n" . $fwdUA . "\n" . $normMethod . "\n" . $requestUri;
-            $headers['X-AdsOS-Proxy-Signature'] = hash_hmac('sha256', $canonical, $secret);
+            $headers['X-AdsOS-Proxy-Signature'] = hash_hmac('sha256', $canonical, $signingKey);
         }
 
         $http = HttpFactory::getHttp([

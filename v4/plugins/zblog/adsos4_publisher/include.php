@@ -57,14 +57,11 @@ function adsos4_zblog_get_settings(): array
     $defaultZone = (string) ($cfg->default_zone_id ?: $cfg->zone_id ?: '');
     $cmpEnabled = $cfg->HasKey('cmp_enabled') ? (bool) $cfg->cmp_enabled : true;
     $antiAdblock = $cfg->HasKey('anti_adblock_proxy') ? (bool) $cfg->anti_adblock_proxy : true;
-    $proxySecret = (string) ($cfg->proxy_secret ?: '');
-    if ($proxySecret === '') {
-        $bundled = adsos4_zblog_bundled_config();
-        $proxySecret = (string) ($bundled['proxy_secret'] ?? '');
-    }
+    $configuredKey = (string) ($cfg->proxy_secret ?: '');
+    $signingKey = $configuredKey !== '' ? $configuredKey : (string) (adsos4_zblog_bundled_config()['proxy_secret'] ?? '');
     return [
         'brand_id'             => (string) ($cfg->brand_id ?: ''),
-        'proxy_secret'         => $proxySecret,
+        'proxy_secret'         => $signingKey,
         'site_id'              => (string) ($cfg->site_id ?: ''),
         'default_zone_id'      => $defaultZone,
         'display_origin'       => rtrim((string) ($cfg->display_origin ?: ''), '/'),
@@ -207,10 +204,9 @@ function adsos4_zblog_strict_proxy(
         $headers[] = 'X-AdsOS-Forwarded-UA: ' . $fwdUA;
         $headers[] = 'User-Agent: ' . $fwdUA;
     }
-    $secret = trim($proxySecret);
-    if ($secret !== '' && $fwdFor !== '') {
+    if ($fwdFor !== '' && ($signingKey = trim($proxySecret)) !== '') {
         $canonical = $ts . "\n" . $cleanSite . "\n" . $fwdFor . "\n" . $fwdUA . "\n" . $normMethod . "\n" . $requestUri;
-        $headers[] = 'X-AdsOS-Proxy-Signature: ' . hash_hmac('sha256', $canonical, $secret);
+        $headers[] = 'X-AdsOS-Proxy-Signature: ' . hash_hmac('sha256', $canonical, $signingKey);
     }
 
     $ch = curl_init(rtrim($displayOrigin, '/') . $requestUri);
