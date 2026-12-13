@@ -73,12 +73,14 @@ export default {
     consent: { type: Object, default: () => ({ region: 'NONE' }) },
     width: { type: Number, default: 320 },
     height: { type: Number, default: 50 },
+    requireViewportPixelForImpression: { type: Boolean, default: false },
   },
   data() {
     return {
       decision: null,
       passbackHtml: '',
       closed: false,
+      assetLoaded: false,
       rendered: false,
       renderFailed: false,
       foreground: true,
@@ -225,12 +227,23 @@ export default {
       }
       this.$emit('close');
     },
-    onImageLoad() {
-      if (!this.decision || this.rendered || this.renderFailed || this.passbackHtml) return;
+    requiresPixelGate(decision) {
+      return Boolean(this.requireViewportPixelForImpression) ||
+        String((decision && decision.format) || '').toLowerCase() === 'native_feed';
+    },
+    emitGatedImpression(cfg, decision) {
+      if (this.rendered || this.renderFailed || this.passbackHtml) return;
       this.rendered = true;
       this.visibleAt = Date.now();
+      void adsos.trackImpression(cfg, decision, true);
+    },
+    onImageLoad() {
+      if (!this.decision || this.assetLoaded || this.renderFailed || this.passbackHtml) return;
+      this.assetLoaded = true;
       const cfg = this.buildConfig();
-      void adsos.trackImpression(cfg, this.decision, true);
+      if (!this.requiresPixelGate(this.decision) || this.visibleRatioBps > 0) {
+        this.emitGatedImpression(cfg, this.decision);
+      }
       this.startIntersectionObserver(cfg, this.decision);
     },
     onImageError() {
@@ -248,15 +261,27 @@ export default {
         const observer = uni.createIntersectionObserver(this, { thresholds: [0, 0.3, 0.5, 1] });
         observer.relativeToViewport().observe('.adsos-banner', (res) => {
           this.visibleRatioBps = Math.max(0, Math.min(10000, Math.round((res.intersectionRatio || 0) * 10000)));
+          if (this.assetLoaded && !this.rendered && this.foreground && this.visibleRatioBps > 0) {
+            this.emitGatedImpression(cfg, decision);
+          }
         });
         this.intersectionObserver = observer;
       }
       if (this.viewTimer) clearInterval(this.viewTimer);
+      const isVideo = String(decision.kind || '').toLowerCase() === 'video' || Boolean(decision.videoUrl);
+      const minVisibleMs = isVideo ? 2050 : 1050;
       this.viewTimer = setInterval(() => {
         if (!this.decision || this.decision !== decision || this.renderFailed || this.passbackHtml) {
           clearInterval(this.viewTimer);
           this.viewTimer = null;
           return;
+        }
+        if (!this.rendered) {
+          if (this.assetLoaded && this.foreground && this.visibleRatioBps > 0) {
+            this.emitGatedImpression(cfg, decision);
+          } else {
+            return;
+          }
         }
         const minBps = this.width * this.height >= 242500 ? 3000 : 5000;
         if (!this.foreground || this.visibleRatioBps < minBps) {
@@ -275,7 +300,7 @@ export default {
           return;
         }
         const elapsed = now - this.continuousStart;
-        if (elapsed >= 1050) {
+        if (elapsed >= minVisibleMs) {
           clearInterval(this.viewTimer);
           this.viewTimer = null;
           void adsos.trackViewability(cfg, decision, this.visibleRatioBps, elapsed, true);
@@ -286,12 +311,15 @@ export default {
       if (!this.decision || this.passbackHtml) return;
       const cfg = this.buildConfig();
       const elapsed = this.visibleAt > 0 ? Math.max(0, Date.now() - this.visibleAt) : undefined;
-      void adsos.trackClick(cfg, this.decision, {
-        visibleRatioBps: this.visibleRatioBps,
-        timeToClickMs: elapsed,
-        pageVisible: this.foreground,
-      });
-      const target = adsos.resolveSafeLanding(this.decision);
+      const clickPlan = adsos.resolveDualTrackClick(this.decision);
+      if (!clickPlan || clickPlan.shouldPostAsyncClick) {
+        void adsos.trackClick(cfg, this.decision, {
+          visibleRatioBps: this.visibleRatioBps,
+          timeToClickMs: elapsed,
+          pageVisible: this.foreground,
+        });
+      }
+      const target = clickPlan ? clickPlan.url : adsos.resolveSafeLanding(this.decision);
       if (target) {
         this.$emit('open-landing', target);
       }

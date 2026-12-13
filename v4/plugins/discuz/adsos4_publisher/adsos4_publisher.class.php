@@ -53,22 +53,28 @@ class plugin_adsos4_publisher
     {
         global $_G;
         $vars = $_G['cache']['plugin']['adsos4_publisher'] ?? [];
-        $defaultZone = (string) ($vars['default_zone_id'] ?? ($vars['zone_id'] ?? ''));
+        $bundled = self::bundledConfig();
+        $defaultZone = (string) (($vars['default_zone_id'] ?? '') ?: ($vars['zone_id'] ?? '') ?: ($bundled['default_zone_id'] ?? ($bundled['zone_id'] ?? '')));
         $cmpEnabled = isset($vars['cmp_enabled']) ? ((string) $vars['cmp_enabled'] !== '0') : true;
         $antiAdblock = isset($vars['anti_adblock_proxy']) ? ((string) $vars['anti_adblock_proxy'] !== '0') : true;
         $configuredKey = (string) ($vars['proxy_secret'] ?? '');
-        $signingKey = $configuredKey !== '' ? $configuredKey : (string) (self::bundledConfig()['proxy_secret'] ?? '');
+        $signingKey = $configuredKey !== '' ? $configuredKey : (string) ($bundled['proxy_secret'] ?? '');
+        $displayOrigin = rtrim((string) (($vars['display_origin'] ?? '') ?: ($bundled['display_origin'] ?? ($bundled['sdk_origin'] ?? ''))), '/');
+        $pubApiOrigin = rtrim((string) (($vars['publisher_api_origin'] ?? '') ?: ($bundled['publisher_api_origin'] ?? '')), '/');
+        $brandId = (string) (($vars['brand_id'] ?? '') ?: ($bundled['brand_id'] ?? ''));
+        $siteId = (string) (($vars['site_id'] ?? '') ?: ($bundled['site_id'] ?? ''));
+        $locale = (string) (($vars['locale'] ?? '') ?: ($bundled['locale'] ?? 'auto'));
         return [
-            'brand_id'             => (string) ($vars['brand_id'] ?? ''),
+            'brand_id'             => $brandId,
             'proxy_secret'         => $signingKey,
-            'site_id'              => (string) ($vars['site_id'] ?? ''),
+            'site_id'              => $siteId,
             'default_zone_id'      => $defaultZone,
-            'display_origin'       => rtrim((string) ($vars['display_origin'] ?? ''), '/'),
-            'publisher_api_origin' => rtrim((string) ($vars['publisher_api_origin'] ?? ''), '/'),
+            'display_origin'       => $displayOrigin,
+            'publisher_api_origin' => $pubApiOrigin,
             'format'               => (string) ($vars['format'] ?? 'banner'),
-            'locale'               => (string) ($vars['locale'] ?? 'auto'),
+            'locale'               => $locale !== '' ? $locale : 'auto',
             'cmp_enabled'          => $cmpEnabled,
-            'cmp_mode'             => $cmpEnabled ? (string) ($vars['cmp_mode'] ?? 'auto') : 'off',
+            'cmp_mode'             => $cmpEnabled ? (string) ($vars['cmp_mode'] ?? ($bundled['cmp_mode'] ?? 'auto')) : 'off',
             'anti_adblock_proxy'   => $antiAdblock,
         ];
     }
@@ -123,18 +129,27 @@ class plugin_adsos4_publisher
         if ($cfg['brand_id'] !== '') {
             $headers[] = 'X-AdsOS-Brand-ID: ' . $cfg['brand_id'];
         }
-        $ch = curl_init($pubApi . '/v1/sites/' . rawurlencode($cfg['site_id']) . '/ads-txt');
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => 5,
-            CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_HTTPHEADER => $headers,
-        ]);
-        $resp = (string) curl_exec($ch);
-        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-        return $code === 200 ? $resp : '';
+        $candidates = [
+            $pubApi . '/v1/public/ads.txt?site_id=' . rawurlencode($cfg['site_id']),
+            $pubApi . '/v1/sites/' . rawurlencode($cfg['site_id']) . '/ads-txt',
+        ];
+        foreach ($candidates as $url) {
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => 5,
+                CURLOPT_SSL_VERIFYPEER => true,
+                CURLOPT_SSL_VERIFYHOST => 2,
+                CURLOPT_HTTPHEADER => $headers,
+            ]);
+            $resp = (string) curl_exec($ch);
+            $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($code === 200 && trim($resp) !== '') {
+                return $resp;
+            }
+        }
+        return '';
     }
 
     public static function strictProxy(

@@ -9,6 +9,7 @@ import {
   releaseOnNoRender,
   reportAdFeedback,
   requestAd,
+  resolveDualTrackClick,
   resolveSafeLanding,
   trackClick,
   trackImpression,
@@ -21,6 +22,7 @@ export interface AdsosBannerProps {
   locale?: string;
   width?: number;
   height?: number;
+  requireViewportPixelForImpression?: boolean;
   onFilled?: (decision: Decision) => void;
   onPassback?: (passbackHtml: string) => void;
   onNoFill?: () => void;
@@ -43,13 +45,14 @@ export interface AdsosBannerProps {
  */
 export function AdsosBanner(props: AdsosBannerProps) {
   const {
-    config, input, locale = 'en', width = 320, height = 50,
+    config, input, locale = 'en', width = 320, height = 50, requireViewportPixelForImpression = false,
     onFilled, onPassback, onNoFill, onError, onOpenLanding, onWhyThisAd, onDoNotSell, onReportFeedback, onClose,
   } = props;
   const [decision, setDecision] = useState<Decision | null>(null);
   const [passbackHtml, setPassbackHtml] = useState<string | null>(null);
   const [closed, setClosed] = useState(false);
   const viewRef = useRef<View | null>(null);
+  const assetLoadedRef = useRef(false);
   const renderedRef = useRef(false);
   const renderFailedRef = useRef(false);
   const passbackRef = useRef(false);
@@ -68,15 +71,34 @@ export function AdsosBanner(props: AdsosBannerProps) {
     }
   };
 
+  const requiresPixelGate = (current: Decision) =>
+    requireViewportPixelForImpression || String(current.format || '').toLowerCase() === 'native_feed';
+
+  const emitGatedImpression = (current: Decision) => {
+    if (renderedRef.current || renderFailedRef.current || passbackRef.current) return;
+    renderedRef.current = true;
+    visibleAtRef.current = Date.now();
+    void trackImpression(config, current, true);
+  };
+
   const sampleViewability = (current: Decision) => {
-    if (!renderedRef.current || renderFailedRef.current || passbackRef.current) return;
+    if (!assetLoadedRef.current || renderFailedRef.current || passbackRef.current) return;
     const node = viewRef.current;
     if (!node || typeof node.measureInWindow !== 'function') return;
     node.measureInWindow((x: number, y: number, w: number, h: number) => {
       const win = Dimensions.get('window');
       const ratioBps = computeRectVisibilityBps(x, y, w, h, win.width, win.height);
       lastRatioRef.current = ratioBps;
+      if (!renderedRef.current) {
+        if (activeRef.current && ratioBps > 0) {
+          emitGatedImpression(current);
+        } else {
+          return;
+        }
+      }
       const minBps = (current.width || width) * (current.height || height) >= 242500 ? 3000 : 5000;
+      const isVideo = String(current.kind || '').toLowerCase() === 'video' || Boolean(current.videoUrl);
+      const minVisibleMs = isVideo ? 2050 : 1050;
       if (!activeRef.current || ratioBps < minBps) {
         continuousStartRef.current = null;
         return;
@@ -93,7 +115,7 @@ export function AdsosBanner(props: AdsosBannerProps) {
         return;
       }
       const elapsed = now - continuousStartRef.current;
-      if (elapsed >= 1050) {
+      if (elapsed >= minVisibleMs) {
         stopPoller();
         void trackViewability(config, current, ratioBps, elapsed, true);
       }
@@ -106,10 +128,11 @@ export function AdsosBanner(props: AdsosBannerProps) {
   };
 
   const handleAssetRendered = (current: Decision) => {
-    if (renderedRef.current || renderFailedRef.current || passbackRef.current || decisionRef.current !== current) return;
-    renderedRef.current = true;
-    visibleAtRef.current = Date.now();
-    void trackImpression(config, current, true);
+    if (assetLoadedRef.current || renderFailedRef.current || passbackRef.current || decisionRef.current !== current) return;
+    assetLoadedRef.current = true;
+    if (!requiresPixelGate(current)) {
+      emitGatedImpression(current);
+    }
     startPoller(current);
   };
 
@@ -137,6 +160,7 @@ export function AdsosBanner(props: AdsosBannerProps) {
     setClosed(false);
     setPassbackHtml(null);
     stopPoller();
+    assetLoadedRef.current = false;
     renderedRef.current = false;
     renderFailedRef.current = false;
     passbackRef.current = false;
@@ -187,12 +211,15 @@ export function AdsosBanner(props: AdsosBannerProps) {
     const current = decisionRef.current;
     if (!current || passbackRef.current) return;
     const elapsed = visibleAtRef.current ? Math.max(0, Date.now() - visibleAtRef.current) : undefined;
-    void trackClick(config, current, {
-      visibleRatioBps: lastRatioRef.current,
-      timeToClickMs: elapsed,
-      pageVisible: activeRef.current,
-    });
-    const target = resolveSafeLanding(current);
+    const clickPlan = resolveDualTrackClick(current);
+    if (!clickPlan || clickPlan.shouldPostAsyncClick) {
+      void trackClick(config, current, {
+        visibleRatioBps: lastRatioRef.current,
+        timeToClickMs: elapsed,
+        pageVisible: activeRef.current,
+      });
+    }
+    const target = clickPlan ? clickPlan.url : resolveSafeLanding(current);
     if (!target) return;
     if (onOpenLanding) {
       onOpenLanding(target);

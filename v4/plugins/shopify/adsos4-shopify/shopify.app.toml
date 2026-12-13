@@ -8,3 +8,10 @@ url = "https://display.example.com"
 subpath = "adsos4"
 prefix = "apps"
 tls_verify = true
+
+[webhooks]
+api_version = "2026-01"
+
+  [[webhooks.subscriptions]]
+  topics = [ "orders/paid", "refunds/create", "orders/cancelled" ]
+  uri = "/v1/public/integrations/shopify/orders-webhook"

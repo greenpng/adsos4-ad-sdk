@@ -104,7 +104,38 @@ export interface Decision {
   trackers: { impression: string; viewability: string; click: string };
   landingUrl?: string;
   deepLinkUrl?: string;
+  videoUrl?: string;
+  clickId?: string;
+  click_id?: string;
+  resolvedLandingUrl?: string;
+  resolved_landing_url?: string;
+  resolvedDeepLinkUrl?: string;
+  resolved_deep_link_url?: string;
+  clickRedirectUrl?: string;
+  click_redirect_url?: string;
+  clickNavigationMode?: 'redirect' | 'direct_async' | string;
+  click_navigation_mode?: 'redirect' | 'direct_async' | string;
+  viewAnchorToken?: string;
+  view_anchor_token?: string;
   compliance?: ComplianceDecision;
+}
+
+export interface DualTrackClickResolution {
+  mode: 'redirect' | 'direct_async';
+  url: string;
+  shouldPostAsyncClick: boolean;
+  clickId: string;
+}
+
+export interface ViewAnchorState {
+  viewAnchorSig: string;
+  firstViewableAt: string;
+}
+
+const rnAnchorCache = new Map<string, ViewAnchorState>();
+
+export function getViewAnchor(requestId: string): ViewAnchorState | undefined {
+  return rnAnchorCache.get(requestId);
 }
 
 export function sanitizePassbackHtml(html: string): string {
@@ -213,7 +244,10 @@ export async function requestAd(
   return { filled: true, decision: body.decision };
 }
 
-export async function postEventsBatch(cfg: AdsosRnConfig, events: Array<Record<string, unknown>>): Promise<number> {
+export async function postEventsBatchWithResult(
+  cfg: AdsosRnConfig,
+  events: Array<Record<string, unknown>>,
+): Promise<{ status: number; viewAnchorSig: string; firstViewableAt: string }> {
   const base = cfg.endpoint.replace(/\/$/, '');
   const brand = resolveBrandId(cfg);
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -223,7 +257,22 @@ export async function postEventsBatch(cfg: AdsosRnConfig, events: Array<Record<s
     headers,
     body: JSON.stringify({ events }),
   });
-  return resp.status;
+  const body = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+  let viewAnchorSig = '';
+  let firstViewableAt = '';
+  if (body) {
+    const first = Array.isArray(body.results) && body.results[0] && typeof body.results[0] === 'object'
+      ? (body.results[0] as Record<string, unknown>)
+      : body;
+    viewAnchorSig = String(first.view_anchor_sig || '');
+    firstViewableAt = String(first.first_viewable_at || '');
+  }
+  return { status: resp.status, viewAnchorSig, firstViewableAt };
+}
+
+export async function postEventsBatch(cfg: AdsosRnConfig, events: Array<Record<string, unknown>>): Promise<number> {
+  const res = await postEventsBatchWithResult(cfg, events);
+  return res.status;
 }
 
 export function buildVastUrl(cfg: AdsosRnConfig, siteId: string, zoneId: string, placement = 'in_stream'): string {
@@ -252,7 +301,11 @@ export async function releaseOnNoRender(cfg: AdsosRnConfig, decision: Decision, 
 export async function trackImpression(cfg: AdsosRnConfig, decision: Decision, rendered = true): Promise<number> {
   if (decision.passback) return 204;
   const proof = parseTrackerProof(decision.trackers.impression);
-  return postEventsBatch(cfg, [
+  const seed = String(decision.viewAnchorToken || decision.view_anchor_token || '');
+  if (seed && !rnAnchorCache.has(decision.requestId)) {
+    rnAnchorCache.set(decision.requestId, { viewAnchorSig: seed, firstViewableAt: '' });
+  }
+  const res = await postEventsBatchWithResult(cfg, [
     {
       request_id: proof.rid,
       event_type: 'impression',
@@ -261,6 +314,10 @@ export async function trackImpression(cfg: AdsosRnConfig, decision: Decision, re
       rendered,
     },
   ]);
+  if (res.viewAnchorSig) {
+    rnAnchorCache.set(decision.requestId, { viewAnchorSig: res.viewAnchorSig, firstViewableAt: res.firstViewableAt });
+  }
+  return res.status;
 }
 
 export async function trackViewability(
@@ -269,21 +326,32 @@ export async function trackViewability(
   visibleRatioBps: number,
   continuousVisibleMs: number,
   pageVisible = true,
+  anchor?: Partial<ViewAnchorState>,
 ): Promise<number> {
   if (decision.passback) return 204;
   const proof = parseTrackerProof(decision.trackers.viewability);
-  return postEventsBatch(cfg, [
-    {
-      request_id: proof.rid,
-      event_type: 'viewability',
-      exp: proof.exp,
-      sig: proof.sig,
-      visible_ratio_bps: visibleRatioBps,
-      continuous_visible_ms: continuousVisibleMs,
-      page_visible: pageVisible,
-      occluded: false,
-    },
-  ]);
+  const saved = rnAnchorCache.get(decision.requestId);
+  const viewAnchorSig = String(
+    anchor?.viewAnchorSig || saved?.viewAnchorSig || decision.viewAnchorToken || decision.view_anchor_token || '',
+  );
+  const firstViewableAt = String(anchor?.firstViewableAt || saved?.firstViewableAt || '');
+  const ev: Record<string, unknown> = {
+    request_id: proof.rid,
+    event_type: 'viewability',
+    exp: proof.exp,
+    sig: proof.sig,
+    visible_ratio_bps: visibleRatioBps,
+    continuous_visible_ms: continuousVisibleMs,
+    page_visible: pageVisible,
+    occluded: false,
+  };
+  if (viewAnchorSig) ev.view_anchor_sig = viewAnchorSig;
+  if (firstViewableAt) ev.first_viewable_at = firstViewableAt;
+  const res = await postEventsBatchWithResult(cfg, [ev]);
+  if (res.viewAnchorSig) {
+    rnAnchorCache.set(decision.requestId, { viewAnchorSig: res.viewAnchorSig, firstViewableAt: res.firstViewableAt });
+  }
+  return res.status;
 }
 
 export async function trackClick(
@@ -293,17 +361,18 @@ export async function trackClick(
 ): Promise<number> {
   if (decision.passback) return 204;
   const proof = parseTrackerProof(decision.trackers.click);
-  return postEventsBatch(cfg, [
-    {
-      request_id: proof.rid,
-      event_type: 'click',
-      exp: proof.exp,
-      sig: proof.sig,
-      visible_ratio_bps: opts?.visibleRatioBps,
-      time_to_click_ms: opts?.timeToClickMs,
-      page_visible: opts?.pageVisible ?? true,
-    },
-  ]);
+  const clickId = String(decision.clickId || decision.click_id || '').trim();
+  const ev: Record<string, unknown> = {
+    request_id: proof.rid,
+    event_type: 'click',
+    exp: proof.exp,
+    sig: proof.sig,
+    visible_ratio_bps: opts?.visibleRatioBps,
+    time_to_click_ms: opts?.timeToClickMs,
+    page_visible: opts?.pageVisible ?? true,
+  };
+  if (clickId) ev.event_id = clickId;
+  return postEventsBatch(cfg, [ev]);
 }
 
 export async function reportAdFeedback(
@@ -394,14 +463,105 @@ export async function submitCmpReceipt(
   return { status: resp.status, body };
 }
 
+export function injectClickIdQuery(rawUrl: string, clickId?: string): string {
+  const cid = String(clickId || '').trim();
+  if (!rawUrl || !cid) return rawUrl;
+  if (/[?&]cid=/.test(rawUrl)) return rawUrl;
+  const sep = rawUrl.includes('?') ? '&' : '?';
+  return `${rawUrl}${sep}cid=${encodeURIComponent(cid)}`;
+}
+
 export function resolveSafeLanding(decision: Decision): string | null {
-  const target = (decision.deepLinkUrl || decision.landingUrl || '').trim();
+  const target = (
+    decision.resolvedDeepLinkUrl ||
+    decision.resolved_deep_link_url ||
+    decision.deepLinkUrl ||
+    decision.resolvedLandingUrl ||
+    decision.resolved_landing_url ||
+    decision.landingUrl ||
+    ''
+  ).trim();
   const low = target.toLowerCase();
   if (low.startsWith('javascript:') || low.startsWith('data:') || low.startsWith('vbscript:') || low.startsWith('//')) {
-    if (decision.landingUrl && (decision.landingUrl.startsWith('https://') || decision.landingUrl.startsWith('http://'))) {
-      return decision.landingUrl;
+    const fb = (decision.resolvedLandingUrl || decision.resolved_landing_url || decision.landingUrl || '').trim();
+    if (fb && (fb.startsWith('https://') || fb.startsWith('http://'))) {
+      return fb;
     }
     return null;
   }
   return target || null;
+}
+
+export function resolveDualTrackClick(decision: Decision): DualTrackClickResolution | null {
+  const mode = String(decision.clickNavigationMode || decision.click_navigation_mode || '').trim().toLowerCase();
+  const clickId = String(decision.clickId || decision.click_id || '').trim();
+  const deepLink = String(decision.resolvedDeepLinkUrl || decision.resolved_deep_link_url || decision.deepLinkUrl || '').trim();
+  const landing = String(decision.resolvedLandingUrl || decision.resolved_landing_url || decision.landingUrl || '').trim();
+  const redirectUrl = String(decision.clickRedirectUrl || decision.click_redirect_url || '').trim();
+  const isHttpLanding = landing.startsWith('https://') || landing.startsWith('http://');
+  if (mode === 'redirect' || (!mode && !deepLink && redirectUrl && isHttpLanding)) {
+    if (redirectUrl.startsWith('https://') || redirectUrl.startsWith('http://')) {
+      return { mode: 'redirect', url: redirectUrl, shouldPostAsyncClick: false, clickId };
+    }
+  }
+  const safeTarget = resolveSafeLanding(decision);
+  if (!safeTarget) return null;
+  return {
+    mode: 'direct_async',
+    url: injectClickIdQuery(safeTarget, clickId),
+    shouldPostAsyncClick: true,
+    clickId,
+  };
+}
+
+export async function requestAttestationChallenge(
+  cfg: AdsosRnConfig,
+  input: { platform: string; publisherId: string; appId: string; keyId?: string },
+): Promise<{ status: number; nonceId: string; body: Record<string, unknown> | null }> {
+  const base = cfg.endpoint.replace(/\/$/, '');
+  const brand = resolveBrandId(cfg);
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (brand) headers['X-AdsOS-Brand-ID'] = brand;
+  const resp = await cfg.fetchImpl(`${base}/v1/attestation/challenge`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      platform: input.platform,
+      publisher_id: input.publisherId,
+      app_id: input.appId,
+      ...(input.keyId ? { key_id: input.keyId } : {}),
+    }),
+  });
+  const body = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+  return { status: resp.status, nonceId: String(body?.nonce_id || ''), body };
+}
+
+export async function verifyAttestation(
+  cfg: AdsosRnConfig,
+  input: { platform: string; publisherId: string; appId: string; nonceId: string; token: string; counter?: number; keyId?: string },
+): Promise<{ status: number; body: Record<string, unknown> | null; attestation: DeviceAttestation }> {
+  const base = cfg.endpoint.replace(/\/$/, '');
+  const brand = resolveBrandId(cfg);
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (brand) headers['X-AdsOS-Brand-ID'] = brand;
+  const resp = await cfg.fetchImpl(`${base}/v1/attestation/verify`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      platform: input.platform,
+      publisher_id: input.publisherId,
+      app_id: input.appId,
+      nonce_id: input.nonceId,
+      token: input.token,
+      ...(typeof input.counter === 'number' ? { counter: input.counter } : {}),
+      ...(input.keyId ? { key_id: input.keyId } : {}),
+    }),
+  });
+  const body = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+  const kind: DeviceAttestation['kind'] = input.platform === 'ios' || input.platform === 'apple_app_attest' ? 'app_attest' : 'play_integrity';
+  return {
+    status: resp.status,
+    body,
+    attestation: { kind, token: input.token, timestamp: Math.floor((cfg.now ?? Date.now)() / 1000), app_id: input.appId },
+  };
 }

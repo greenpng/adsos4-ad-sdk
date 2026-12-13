@@ -13,14 +13,18 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
     private let webView: WKWebView
     private var activeDecision: AdsosClient.Decision?
     private var activeInput: AdsosClient.AdInput?
+    private var assetLoaded = false
     private var rendered = false
     private var renderFailed = false
     private var passbackActive = false
     private var foreground = true
     private var anchored = false
+    private var viewAnchorSig: String = ""
+    private var firstViewableAt: String = ""
     private var continuousVisibleMs: Int64 = 0
     private var renderedAt: Date?
     private var lastTickAt: Date?
+    public var requireViewportPixelForImpression: Bool = false
     private var viewabilityTimer: Timer?
     private var observers: [NSObjectProtocol] = []
     private let complianceBar = UIStackView()
@@ -94,10 +98,13 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
 
     public func load(_ input: AdsosClient.AdInput) {
         activeInput = input
+        assetLoaded = false
         rendered = false
         renderFailed = false
         passbackActive = false
         anchored = false
+        viewAnchorSig = ""
+        firstViewableAt = ""
         continuousVisibleMs = 0
         renderedAt = nil
         viewabilityTimer?.invalidate()
@@ -258,12 +265,13 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
         let ratio = computeVisibleRatioBps()
         let elapsedMs: Int64 = renderedAt.map { Int64(max(0, Date().timeIntervalSince($0) * 1000.0)) } ?? 0
         let fg = foreground
-        Task { [client] in
-            _ = try? await client.trackClick(decision, timeToClickMs: elapsedMs, visibleRatioBps: ratio, pageVisible: fg)
+        guard let clickPlan = client.resolveDualTrackClick(decision) else { return }
+        if clickPlan.shouldPostAsyncClick {
+            Task { [client] in
+                _ = try? await client.trackClick(decision, timeToClickMs: elapsedMs, visibleRatioBps: ratio, pageVisible: fg)
+            }
         }
-        if let safeURL = client.resolveSafeLanding(decision) {
-            onOpenURL?(safeURL)
-        }
+        onOpenURL?(clickPlan.url)
     }
 
     private func renderPassbackHTML(_ html: String) {
@@ -298,13 +306,33 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
         return max(0, min(10000, bps))
     }
 
-    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard !passbackActive, let decision = activeDecision, !rendered, !renderFailed else { return }
+    private func requiresPixelGate(_ decision: AdsosClient.Decision) -> Bool {
+        return requireViewportPixelForImpression || decision.format?.lowercased() == "native_feed"
+    }
+
+    public func hasAtLeastOneVisiblePixel() -> Bool {
+        return computeVisibleRatioBps() > 0
+    }
+
+    private func emitGatedImpression(_ decision: AdsosClient.Decision) {
+        guard !rendered, !renderFailed, !passbackActive else { return }
         rendered = true
         renderedAt = Date()
         Task { [weak self] in
             guard let self else { return }
-            _ = try? await self.client.trackImpression(decision, rendered: true)
+            if let res = try? await self.client.trackImpressionWithAnchor(decision, rendered: true), !res.viewAnchorSig.isEmpty {
+                self.viewAnchorSig = res.viewAnchorSig
+                self.firstViewableAt = res.firstViewableAt
+            }
+        }
+    }
+
+    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard !passbackActive, let decision = activeDecision, !assetLoaded, !renderFailed else { return }
+        assetLoaded = true
+        viewAnchorSig = decision.viewAnchorToken ?? ""
+        if !requiresPixelGate(decision) || hasAtLeastOneVisiblePixel() {
+            emitGatedImpression(decision)
         }
         startViewabilityObserver(decision)
     }
@@ -331,29 +359,51 @@ public final class AdsosBannerView: UIView, WKNavigationDelegate {
     private func startViewabilityObserver(_ decision: AdsosClient.Decision) {
         viewabilityTimer?.invalidate()
         lastTickAt = Date()
+        let isVideo = (decision.kind?.lowercased() == "video") || !(decision.videoUrl ?? "").isEmpty
+        let minVisibleMs: Int64 = isVideo ? 2050 : 1050
         viewabilityTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
             guard let self, let current = self.activeDecision, current.requestId == decision.requestId else {
                 timer.invalidate()
                 return
             }
             let ratioBps = self.computeVisibleRatioBps()
+            if !self.rendered {
+                if self.foreground, ratioBps > 0 {
+                    self.emitGatedImpression(current)
+                } else {
+                    return
+                }
+            }
             let now = Date()
             if self.foreground, ratioBps >= 5000 {
                 if !self.anchored {
                     self.anchored = true
                     self.lastTickAt = now
+                    let anchor = self.viewAnchorSig.isEmpty ? (current.viewAnchorToken ?? "") : self.viewAnchorSig
+                    let firstAt = self.firstViewableAt
                     Task {
-                        _ = try? await self.client.trackViewability(current, visibleRatioBps: ratioBps, continuousVisibleMs: 0, pageVisible: true)
+                        if let res = try? await self.client.trackViewabilityWithAnchor(
+                            current, visibleRatioBps: ratioBps, continuousVisibleMs: 0, pageVisible: true,
+                            viewAnchorSig: anchor, firstViewableAt: firstAt
+                        ), !res.viewAnchorSig.isEmpty {
+                            self.viewAnchorSig = res.viewAnchorSig
+                            self.firstViewableAt = res.firstViewableAt
+                        }
                     }
                 } else if let prev = self.lastTickAt {
                     self.continuousVisibleMs += Int64(max(0, now.timeIntervalSince(prev) * 1000.0))
                     self.lastTickAt = now
-                    if self.continuousVisibleMs >= 1050 {
+                    if self.continuousVisibleMs >= minVisibleMs {
                         let elapsed = self.continuousVisibleMs
+                        let anchor = self.viewAnchorSig.isEmpty ? (current.viewAnchorToken ?? "") : self.viewAnchorSig
+                        let firstAt = self.firstViewableAt
                         timer.invalidate()
                         self.viewabilityTimer = nil
                         Task {
-                            _ = try? await self.client.trackViewability(current, visibleRatioBps: ratioBps, continuousVisibleMs: Int(elapsed), pageVisible: true)
+                            _ = try? await self.client.trackViewabilityWithAnchor(
+                                current, visibleRatioBps: ratioBps, continuousVisibleMs: Int(elapsed), pageVisible: true,
+                                viewAnchorSig: anchor, firstViewableAt: firstAt
+                            )
                         }
                     }
                 }

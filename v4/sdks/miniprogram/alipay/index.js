@@ -91,14 +91,73 @@ function normalizeConsent(raw) {
   return out;
 }
 
+var viewAnchorCache = {};
+
+function captureAnchorFromResp(requestId, resp) {
+  if (!requestId || !resp) return;
+  var body = typeof resp.body === 'string' ? (function () { try { return JSON.parse(resp.body); } catch (_) { return null; } })() : resp.body;
+  if (!body || typeof body !== 'object') return;
+  var first = Array.isArray(body.results) && body.results[0] ? body.results[0] : body;
+  if (first && first.view_anchor_sig) {
+    viewAnchorCache[requestId] = {
+      viewAnchorSig: String(first.view_anchor_sig),
+      firstViewableAt: String(first.first_viewable_at || '')
+    };
+  }
+}
+
+function getViewAnchor(requestId) {
+  return viewAnchorCache[requestId] || null;
+}
+
+function injectClickIdQuery(rawUrl, clickId) {
+  var cid = String(clickId || '').trim();
+  if (!rawUrl || !cid) return rawUrl;
+  if (/[?&]cid=/.test(rawUrl)) return rawUrl;
+  var sep = rawUrl.indexOf('?') >= 0 ? '&' : '?';
+  return rawUrl + sep + 'cid=' + encodeURIComponent(cid);
+}
+
 function resolveSafeLanding(decision) {
-  var cand = String((decision && (decision.deepLinkUrl || decision.landingUrl)) || '').trim();
+  var cand = String(
+    (decision && (
+      decision.resolvedDeepLinkUrl ||
+      decision.resolved_deep_link_url ||
+      decision.deepLinkUrl ||
+      decision.resolvedLandingUrl ||
+      decision.resolved_landing_url ||
+      decision.landingUrl
+    )) || ''
+  ).trim();
   var low = cand.toLowerCase();
   if (low.indexOf('javascript:') === 0 || low.indexOf('data:') === 0 || low.indexOf('vbscript:') === 0 || low.indexOf('//') === 0) {
-    var fb = String((decision && decision.landingUrl) || '').trim();
+    var fb = String((decision && (decision.resolvedLandingUrl || decision.resolved_landing_url || decision.landingUrl)) || '').trim();
     return fb.indexOf('https://') === 0 || fb.indexOf('http://') === 0 ? fb : null;
   }
   return cand || null;
+}
+
+function resolveDualTrackClick(decision) {
+  if (!decision) return null;
+  var mode = String(decision.clickNavigationMode || decision.click_navigation_mode || '').trim().toLowerCase();
+  var clickId = String(decision.clickId || decision.click_id || '').trim();
+  var deepLink = String(decision.resolvedDeepLinkUrl || decision.resolved_deep_link_url || decision.deepLinkUrl || '').trim();
+  var landing = String(decision.resolvedLandingUrl || decision.resolved_landing_url || decision.landingUrl || '').trim();
+  var redirectUrl = String(decision.clickRedirectUrl || decision.click_redirect_url || '').trim();
+  var isHttpLanding = landing.indexOf('https://') === 0 || landing.indexOf('http://') === 0;
+  if (mode === 'redirect' || (!mode && !deepLink && redirectUrl && isHttpLanding && !landing.startsWith('/'))) {
+    if (redirectUrl.indexOf('https://') === 0 || redirectUrl.indexOf('http://') === 0) {
+      return { mode: 'redirect', url: redirectUrl, shouldPostAsyncClick: false, clickId: clickId };
+    }
+  }
+  var safeTarget = resolveSafeLanding(decision);
+  if (!safeTarget) return null;
+  return {
+    mode: 'direct_async',
+    url: injectClickIdQuery(safeTarget, clickId),
+    shouldPostAsyncClick: true,
+    clickId: clickId
+  };
 }
 
 async function requestAd(cfg, input) {
@@ -164,6 +223,11 @@ async function trackEvent(cfg, decision, eventType, opts) {
       ? (decision.trackers && decision.trackers.viewability)
       : (decision.trackers && decision.trackers.impression));
   var proof = parseProof(url || '');
+  var reqId = decision.requestId || proof.rid;
+  var seedToken = decision.viewAnchorToken || decision.view_anchor_token || '';
+  if (seedToken && reqId && !viewAnchorCache[reqId]) {
+    viewAnchorCache[reqId] = { viewAnchorSig: String(seedToken), firstViewableAt: '' };
+  }
   var ev = {
     request_id: proof.rid,
     event_type: eventType,
@@ -173,23 +237,32 @@ async function trackEvent(cfg, decision, eventType, opts) {
   };
   if (eventType === 'impression') ev.rendered = o.rendered !== false;
   if (eventType === 'viewability') {
+    var saved = viewAnchorCache[reqId] || {};
+    var anchorSig = o.viewAnchorSig || o.view_anchor_sig || saved.viewAnchorSig || seedToken || '';
+    var firstAt = o.firstViewableAt || o.first_viewable_at || saved.firstViewableAt || '';
     ev.visible_ratio_bps = typeof o.visibleRatioBps === 'number' ? o.visibleRatioBps : 10000;
     ev.continuous_visible_ms = typeof o.continuousVisibleMs === 'number' ? o.continuousVisibleMs : 1000;
     ev.page_visible = o.pageVisible !== false;
     ev.occluded = false;
+    if (anchorSig) ev.view_anchor_sig = String(anchorSig);
+    if (firstAt) ev.first_viewable_at = String(firstAt);
   }
   if (eventType === 'click') {
+    var clickId = String(decision.clickId || decision.click_id || o.clickId || '').trim();
+    if (clickId) ev.event_id = clickId;
     if (typeof o.timeToClickMs === 'number') ev.time_to_click_ms = o.timeToClickMs;
     if (typeof o.visibleRatioBps === 'number') ev.visible_ratio_bps = o.visibleRatioBps;
     ev.page_visible = o.pageVisible !== false;
   }
   if (o.typeSignals) ev.type_signals = o.typeSignals;
-  return reqFn({
+  var resp = await reqFn({
     url: base + '/v1/events/batch',
     method: 'POST',
     headers: buildHeaders(cfg),
     body: { events: [ev] }
   });
+  captureAnchorFromResp(reqId, resp);
+  return resp;
 }
 
 async function reportAd(cfg, input) {
@@ -258,7 +331,7 @@ async function verifyMiniAppSession(cfg, publisherId, appId, authCode) {
     body: { platform: 'alipay', publisher_id: publisherId, app_id: appId }
   });
   var chBody = typeof ch.body === 'string' ? JSON.parse(ch.body || '{}') : (ch.body || {});
-  return reqFn({
+  var verifyRes = await reqFn({
     url: base + '/v1/attestation/verify',
     method: 'POST',
     headers: buildHeaders(cfg),
@@ -269,6 +342,10 @@ async function verifyMiniAppSession(cfg, publisherId, appId, authCode) {
       nonce_id: chBody.nonce_id || '',
       token: authCode
     }
+  });
+  return Object.assign({}, verifyRes, {
+    nonceId: chBody.nonce_id || '',
+    attestation: { kind: 'alipay_auth', token: authCode, app_id: appId || '' }
   });
 }
 
@@ -314,7 +391,10 @@ module.exports = {
   sanitizePassbackHtml: sanitizePassbackHtml,
   normalizeConsent: normalizeConsent,
   parseProof: parseProof,
+  getViewAnchor: getViewAnchor,
+  injectClickIdQuery: injectClickIdQuery,
   resolveSafeLanding: resolveSafeLanding,
+  resolveDualTrackClick: resolveDualTrackClick,
   requestAd: requestAd,
   trackEvent: trackEvent,
   reportAd: reportAd,

@@ -138,6 +138,12 @@ function startOfflineMockServer() {
           requestId: body.requestId,
           decision: {
             requestId: body.requestId,
+            clickId: `clk_${body.requestId}`,
+            resolvedLandingUrl: `https://advertiser.adsos.local/offer?cid=clk_${body.requestId}`,
+            resolvedDeepLinkUrl: `adsosapp://promo?cid=clk_${body.requestId}`,
+            clickRedirectUrl: `http://127.0.0.1/v1/click?rid=${body.requestId}&exp=1999999999&sig=c&redirect=1`,
+            clickNavigationMode: 'direct_async',
+            viewAnchorToken: `vas_seed_${body.requestId}`,
             compliance: {
               matched_packs: matched,
               matched_pack_versions: matched.map(() => '2'),
@@ -167,8 +173,25 @@ function startOfflineMockServer() {
           res.end('{"ok":false,"error":"invalid_events"}');
           return;
         }
+        const results = body.events.map((ev) => ({
+          ok: true,
+          event_type: ev.event_type,
+          request_id: ev.request_id,
+          view_anchor_sig: ev.view_anchor_sig || `vas_${ev.request_id}`,
+          first_viewable_at: ev.first_viewable_at || new Date().toISOString()
+        }));
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end('{"ok":true}');
+        res.end(JSON.stringify({ ok: true, results }));
+        return;
+      }
+      if (pathOnly === '/v1/attestation/challenge') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, nonce_id: `att_smoke_${Date.now()}` }));
+        return;
+      }
+      if (pathOnly === '/v1/attestation/verify') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, verified: true, platform: body.platform || 'play_integrity' }));
         return;
       }
       if (pathOnly === '/v1/vast') {
@@ -291,19 +314,53 @@ async function run() {
           const clickProof = parseProof(trk.click || '');
           assert.ok(impProof.rid && impProof.exp && impProof.sig, `${sdk.id}/${sc.name} missing signed impression proof`);
 
-          // Step 2: /v1/events/batch (impression + viewability + click)
-          const batchResp = await fetch(`${base}/v1/events/batch`, {
+          // Step 2: /v1/events/batch (impression + two-phase viewability with view_anchor_sig + click with deterministic click_id)
+          const viewAnchorSeed = parsed.decision.viewAnchorToken || '';
+          const detClickId = parsed.decision.clickId || '';
+          const anchorResp = await fetch(`${base}/v1/events/batch`, {
             method: 'POST',
             headers,
             body: JSON.stringify({
               events: [
                 { request_id: impProof.rid, event_type: 'impression', exp: impProof.exp, sig: impProof.sig, rendered: true },
-                { request_id: viewProof.rid || impProof.rid, event_type: 'viewability', exp: viewProof.exp || impProof.exp, sig: viewProof.sig || impProof.sig, visible_ratio_bps: 7500, continuous_visible_ms: 1100, page_visible: true, occluded: false },
-                { request_id: clickProof.rid || impProof.rid, event_type: 'click', exp: clickProof.exp || impProof.exp, sig: clickProof.sig || impProof.sig, time_to_click_ms: 400, visible_ratio_bps: 7500, page_visible: true }
+                { request_id: viewProof.rid || impProof.rid, event_type: 'viewability', exp: viewProof.exp || impProof.exp, sig: viewProof.sig || impProof.sig, visible_ratio_bps: 7500, continuous_visible_ms: 0, page_visible: true, occluded: false, ...(viewAnchorSeed ? { view_anchor_sig: viewAnchorSeed } : {}) }
+              ]
+            })
+          });
+          assert.ok(anchorResp.status === 200 || anchorResp.status === 202, `${sdk.id}/${sc.name} phase-1 /v1/events/batch HTTP ${anchorResp.status}`);
+          const anchorJson = await anchorResp.json().catch(() => ({}));
+          const anchorResult = Array.isArray(anchorJson.results) ? anchorJson.results[1] || anchorJson.results[0] : null;
+          const anchorSig = (anchorResult && anchorResult.view_anchor_sig) || viewAnchorSeed;
+          const firstViewableAt = (anchorResult && anchorResult.first_viewable_at) || '';
+
+          const batchResp = await fetch(`${base}/v1/events/batch`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              events: [
+                { request_id: viewProof.rid || impProof.rid, event_type: 'viewability', exp: viewProof.exp || impProof.exp, sig: viewProof.sig || impProof.sig, visible_ratio_bps: 7500, continuous_visible_ms: 1100, page_visible: true, occluded: false, ...(anchorSig ? { view_anchor_sig: anchorSig } : {}), ...(firstViewableAt ? { first_viewable_at: firstViewableAt } : {}) },
+                { request_id: clickProof.rid || impProof.rid, ...(detClickId ? { event_id: detClickId } : {}), event_type: 'click', exp: clickProof.exp || impProof.exp, sig: clickProof.sig || impProof.sig, time_to_click_ms: 400, visible_ratio_bps: 7500, page_visible: true }
               ]
             })
           });
           assert.ok(batchResp.status === 200 || batchResp.status === 202, `${sdk.id}/${sc.name} /v1/events/batch HTTP ${batchResp.status}`);
+
+          // Step 2b: /v1/attestation/challenge + /v1/attestation/verify
+          if (args.offline) {
+            const chResp = await fetch(`${base}/v1/attestation/challenge`, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ platform: sdk.attestKind, publisher_id: 'pub_smoke', app_id: `app_${sdk.id}` })
+            });
+            assert.equal(chResp.status, 200, `${sdk.id}/${sc.name} /v1/attestation/challenge HTTP ${chResp.status}`);
+            const chData = await chResp.json();
+            const verResp = await fetch(`${base}/v1/attestation/verify`, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ platform: sdk.attestKind, publisher_id: 'pub_smoke', app_id: `app_${sdk.id}`, nonce_id: chData.nonce_id || '', token: `tok_${sdk.id}_${sc.name}` })
+            });
+            assert.equal(verResp.status, 200, `${sdk.id}/${sc.name} /v1/attestation/verify HTTP ${verResp.status}`);
+          }
 
           // Step 3: /v1/vast
           const vastQ = `site=${encodeURIComponent(args.siteId)}&zone=${encodeURIComponent(args.zoneId)}&placement=in_stream` + (args.brandId ? `&brand_id=${encodeURIComponent(args.brandId)}` : '');

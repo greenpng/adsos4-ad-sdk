@@ -23,6 +23,7 @@ class AdsosBanner extends StatefulWidget {
   final List<String>? keywords;
   final double width;
   final double height;
+  final bool requireViewportPixelForImpression;
   final void Function(Uri target)? onOpenLanding;
   final void Function(Uri target)? onWhyThisAd;
   final void Function(Map<String, dynamic> decision)? onDoNotSell;
@@ -47,6 +48,7 @@ class AdsosBanner extends StatefulWidget {
     this.keywords,
     this.width = 320,
     this.height = 50,
+    this.requireViewportPixelForImpression = false,
     this.onOpenLanding,
     this.onWhyThisAd,
     this.onDoNotSell,
@@ -66,9 +68,12 @@ class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
   Map<String, dynamic>? _decision;
   String? _passbackHtml;
   bool _closed = false;
+  bool _assetLoaded = false;
   bool _rendered = false;
   bool _renderFailed = false;
   bool _anchored = false;
+  String _viewAnchorSig = '';
+  String _firstViewableAt = '';
   int _continuousVisibleMs = 0;
   DateTime? _renderedAt;
   DateTime? _lastTickAt;
@@ -101,10 +106,13 @@ class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
 
   Future<void> _load() async {
     _closed = false;
+    _assetLoaded = false;
     _rendered = false;
     _renderFailed = false;
     _passbackHtml = null;
     _anchored = false;
+    _viewAnchorSig = '';
+    _firstViewableAt = '';
     _continuousVisibleMs = 0;
     _renderedAt = null;
     _clearImageListener();
@@ -192,13 +200,32 @@ class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
     _imageListener = null;
   }
 
-  void _onAssetRendered(Map<String, dynamic> decision) {
+  bool _requiresPixelGate(Map<String, dynamic> decision) =>
+      widget.requireViewportPixelForImpression ||
+      ((decision['format'] as String?) ?? '').toLowerCase() == 'native_feed';
+
+  void _emitGatedImpression(Map<String, dynamic> decision) {
     if (_rendered || _renderFailed || _passbackHtml != null) return;
     setState(() {
       _rendered = true;
       _renderedAt = DateTime.now();
     });
-    unawaited(widget.client.trackImpression(decision, rendered: true));
+    unawaited(widget.client.trackImpressionWithAnchor(decision, rendered: true).then((res) {
+      final sig = (res['viewAnchorSig'] as String?) ?? '';
+      if (sig.isNotEmpty) {
+        _viewAnchorSig = sig;
+        _firstViewableAt = (res['firstViewableAt'] as String?) ?? '';
+      }
+    }));
+  }
+
+  void _onAssetRendered(Map<String, dynamic> decision) {
+    if (_assetLoaded || _renderFailed || _passbackHtml != null) return;
+    _assetLoaded = true;
+    _viewAnchorSig = (decision['viewAnchorToken'] as String?) ?? (decision['view_anchor_token'] as String?) ?? '';
+    if (!_requiresPixelGate(decision) || _computeVisibleRatioBps() > 0) {
+      _emitGatedImpression(decision);
+    }
     _startViewabilityObserver(decision);
   }
 
@@ -233,26 +260,56 @@ class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
   void _startViewabilityObserver(Map<String, dynamic> decision) {
     _viewTimer?.cancel();
     _lastTickAt = DateTime.now();
+    final isVideo = ((decision['kind'] as String?) ?? '').toLowerCase() == 'video' ||
+        ((decision['videoUrl'] as String?) ?? '').isNotEmpty;
+    final minVisibleMs = isVideo ? 2050 : 1050;
     _viewTimer = Timer.periodic(const Duration(milliseconds: 100), (Timer timer) {
       if (!mounted || _decision != decision || _renderFailed || _passbackHtml != null) {
         timer.cancel();
         return;
       }
       final ratioBps = _computeVisibleRatioBps();
+      if (!_rendered) {
+        if (widget.client.isForeground && ratioBps > 0) {
+          _emitGatedImpression(decision);
+        } else {
+          return;
+        }
+      }
       final now = DateTime.now();
       if (widget.client.isForeground && ratioBps >= 5000) {
         if (!_anchored) {
           _anchored = true;
           _lastTickAt = now;
-          unawaited(widget.client.trackViewability(decision, visibleRatioBps: ratioBps, continuousVisibleMs: 0, pageVisible: true));
+          unawaited(widget.client.trackViewabilityWithAnchor(
+            decision,
+            visibleRatioBps: ratioBps,
+            continuousVisibleMs: 0,
+            pageVisible: true,
+            viewAnchorSig: _viewAnchorSig,
+            firstViewableAt: _firstViewableAt,
+          ).then((res) {
+            final sig = (res['viewAnchorSig'] as String?) ?? '';
+            if (sig.isNotEmpty) {
+              _viewAnchorSig = sig;
+              _firstViewableAt = (res['firstViewableAt'] as String?) ?? '';
+            }
+          }));
         } else if (_lastTickAt != null) {
           _continuousVisibleMs += now.difference(_lastTickAt!).inMilliseconds;
           _lastTickAt = now;
-          if (_continuousVisibleMs >= 1050) {
+          if (_continuousVisibleMs >= minVisibleMs) {
             final elapsed = _continuousVisibleMs;
             timer.cancel();
             _viewTimer = null;
-            unawaited(widget.client.trackViewability(decision, visibleRatioBps: ratioBps, continuousVisibleMs: elapsed, pageVisible: true));
+            unawaited(widget.client.trackViewabilityWithAnchor(
+              decision,
+              visibleRatioBps: ratioBps,
+              continuousVisibleMs: elapsed,
+              pageVisible: true,
+              viewAnchorSig: _viewAnchorSig,
+              firstViewableAt: _firstViewableAt,
+            ));
           }
         }
       } else {
@@ -267,13 +324,16 @@ class _AdsosBannerState extends State<AdsosBanner> with WidgetsBindingObserver {
     if (decision == null || _passbackHtml != null) return;
     final elapsed = _renderedAt != null ? math.max(0, DateTime.now().difference(_renderedAt!).inMilliseconds) : 0;
     final ratio = _computeVisibleRatioBps();
-    unawaited(widget.client.trackClick(
-      decision,
-      timeToClickMs: elapsed,
-      visibleRatioBps: ratio,
-      pageVisible: widget.client.isForeground,
-    ));
-    final target = widget.client.resolveSafeLanding(decision);
+    final clickPlan = widget.client.resolveDualTrackClick(decision);
+    if (clickPlan == null || clickPlan['shouldPostAsyncClick'] == true) {
+      unawaited(widget.client.trackClick(
+        decision,
+        timeToClickMs: elapsed,
+        visibleRatioBps: ratio,
+        pageVisible: widget.client.isForeground,
+      ));
+    }
+    final target = (clickPlan?['url'] as Uri?) ?? widget.client.resolveSafeLanding(decision);
     if (target != null) {
       widget.onOpenLanding?.call(target);
     }

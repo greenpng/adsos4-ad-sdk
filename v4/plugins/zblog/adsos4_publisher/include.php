@@ -50,26 +50,63 @@ function adsos4_zblog_bundled_config(): array
     return is_array($parsed) ? $parsed : [];
 }
 
+function InstallPlugin_adsos4_publisher(): void
+{
+    global $zbp;
+    $bundled = adsos4_zblog_bundled_config();
+    if (!isset($zbp) || empty($bundled)) {
+        return;
+    }
+    $cfg = $zbp->Config('adsos4_publisher');
+    $map = [
+        'display_origin'       => ['display_origin', 'sdk_origin'],
+        'publisher_api_origin' => ['publisher_api_origin'],
+        'brand_id'             => ['brand_id'],
+        'site_id'              => ['site_id'],
+        'default_zone_id'      => ['default_zone_id', 'zone_id'],
+        'proxy_secret'         => ['proxy_secret'],
+        'locale'               => ['locale'],
+    ];
+    foreach ($map as $target => $sources) {
+        if ((string) ($cfg->$target ?: '') !== '') {
+            continue;
+        }
+        foreach ($sources as $src) {
+            if (!empty($bundled[$src])) {
+                $cfg->$target = trim((string) $bundled[$src]);
+                break;
+            }
+        }
+    }
+    $zbp->SaveConfig('adsos4_publisher');
+}
+
 function adsos4_zblog_get_settings(): array
 {
     global $zbp;
     $cfg = $zbp->Config('adsos4_publisher');
-    $defaultZone = (string) ($cfg->default_zone_id ?: $cfg->zone_id ?: '');
+    $bundled = adsos4_zblog_bundled_config();
+    $defaultZone = (string) ($cfg->default_zone_id ?: $cfg->zone_id ?: ($bundled['default_zone_id'] ?? ($bundled['zone_id'] ?? '')));
     $cmpEnabled = $cfg->HasKey('cmp_enabled') ? (bool) $cfg->cmp_enabled : true;
     $antiAdblock = $cfg->HasKey('anti_adblock_proxy') ? (bool) $cfg->anti_adblock_proxy : true;
     $configuredKey = (string) ($cfg->proxy_secret ?: '');
-    $signingKey = $configuredKey !== '' ? $configuredKey : (string) (adsos4_zblog_bundled_config()['proxy_secret'] ?? '');
+    $signingKey = $configuredKey !== '' ? $configuredKey : (string) ($bundled['proxy_secret'] ?? '');
+    $displayOrigin = rtrim((string) ($cfg->display_origin ?: ($bundled['display_origin'] ?? ($bundled['sdk_origin'] ?? ''))), '/');
+    $pubApiOrigin = rtrim((string) ($cfg->publisher_api_origin ?: ($bundled['publisher_api_origin'] ?? '')), '/');
+    $brandId = (string) ($cfg->brand_id ?: ($bundled['brand_id'] ?? ''));
+    $siteId = (string) ($cfg->site_id ?: ($bundled['site_id'] ?? ''));
+    $locale = (string) ($cfg->locale ?: ($bundled['locale'] ?? 'auto'));
     return [
-        'brand_id'             => (string) ($cfg->brand_id ?: ''),
+        'brand_id'             => $brandId,
         'proxy_secret'         => $signingKey,
-        'site_id'              => (string) ($cfg->site_id ?: ''),
+        'site_id'              => $siteId,
         'default_zone_id'      => $defaultZone,
-        'display_origin'       => rtrim((string) ($cfg->display_origin ?: ''), '/'),
-        'publisher_api_origin' => rtrim((string) ($cfg->publisher_api_origin ?: ''), '/'),
+        'display_origin'       => $displayOrigin,
+        'publisher_api_origin' => $pubApiOrigin,
         'format'               => (string) ($cfg->format ?: 'banner'),
-        'locale'               => (string) ($cfg->locale ?: 'auto'),
+        'locale'               => $locale !== '' ? $locale : 'auto',
         'cmp_enabled'          => $cmpEnabled,
-        'cmp_mode'             => $cmpEnabled ? (string) ($cfg->cmp_mode ?: 'auto') : 'off',
+        'cmp_mode'             => $cmpEnabled ? (string) ($cfg->cmp_mode ?: ($bundled['cmp_mode'] ?? 'auto')) : 'off',
         'anti_adblock_proxy'   => $antiAdblock,
     ];
 }
@@ -141,18 +178,27 @@ function adsos4_zblog_sync_ads_txt(): string
     if ($cfg['brand_id'] !== '') {
         $headers[] = 'X-AdsOS-Brand-ID: ' . $cfg['brand_id'];
     }
-    $ch = curl_init($pubApi . '/v1/sites/' . rawurlencode($cfg['site_id']) . '/ads-txt');
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_TIMEOUT => 5,
-        CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_SSL_VERIFYHOST => 2,
-        CURLOPT_HTTPHEADER => $headers,
-    ]);
-    $resp = (string) curl_exec($ch);
-    $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
-    return $code === 200 ? $resp : '';
+    $candidates = [
+        $pubApi . '/v1/public/ads.txt?site_id=' . rawurlencode($cfg['site_id']),
+        $pubApi . '/v1/sites/' . rawurlencode($cfg['site_id']) . '/ads-txt',
+    ];
+    foreach ($candidates as $url) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 5,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_HTTPHEADER => $headers,
+        ]);
+        $resp = (string) curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($code === 200 && trim($resp) !== '') {
+            return $resp;
+        }
+    }
+    return '';
 }
 
 function adsos4_zblog_strict_proxy(

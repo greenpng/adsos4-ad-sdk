@@ -33,11 +33,40 @@ namespace Adsos.Sdk
         public string videoUrl;
         public string landingUrl;
         public string deepLinkUrl;
+        public string clickId;
+        public string resolvedLandingUrl;
+        public string resolvedDeepLinkUrl;
+        public string clickRedirectUrl;
+        public string clickNavigationMode;
+        public string viewAnchorToken;
         public bool passback;
         public string passbackHtml;
         public string reason;
         public AdsosTrackers trackers;
         public ComplianceDecision compliance;
+    }
+
+    [Serializable]
+    internal sealed class AdsosBatchResultItem
+    {
+        public bool ok;
+        public string view_anchor_sig;
+        public string first_viewable_at;
+    }
+
+    [Serializable]
+    internal sealed class AdsosBatchResponse
+    {
+        public bool ok;
+        public string view_anchor_sig;
+        public string first_viewable_at;
+        public AdsosBatchResultItem[] results;
+    }
+
+    [Serializable]
+    internal sealed class AdsosAttestationChallengeResponse
+    {
+        public string nonce_id;
     }
 
     [Serializable]
@@ -147,27 +176,34 @@ namespace Adsos.Sdk
             }
         }
 
-        public IEnumerator TrackImpression(AdsosDecision decision, bool rendered = true)
+        public IEnumerator TrackImpression(AdsosDecision decision, bool rendered = true, Action<string, string> onAnchor = null)
         {
             if (decision == null || decision.passback || decision.trackers == null) yield break;
             var proof = AdsosCore.ParseProof(decision.trackers.impression);
             var body = AdsosCore.BuildImpressionBatchBody(proof, rendered);
-            yield return PostJson(AdsosCore.PathEventsBatch, body);
+            yield return PostBatchJson(AdsosCore.PathEventsBatch, body, onAnchor);
         }
 
-        public IEnumerator TrackViewability(AdsosDecision decision, int visibleRatioBps, long continuousVisibleMs)
+        public IEnumerator TrackViewability(
+            AdsosDecision decision,
+            int visibleRatioBps,
+            long continuousVisibleMs,
+            string viewAnchorSig = "",
+            string firstViewableAt = "",
+            Action<string, string> onAnchor = null)
         {
             if (decision == null || decision.passback || decision.trackers == null) yield break;
             var proof = AdsosCore.ParseProof(decision.trackers.viewability);
-            var body = AdsosCore.BuildViewabilityBatchBody(proof, visibleRatioBps, continuousVisibleMs, _isForeground);
-            yield return PostJson(AdsosCore.PathEventsBatch, body);
+            var anchor = !string.IsNullOrEmpty(viewAnchorSig) ? viewAnchorSig : (decision.viewAnchorToken ?? "");
+            var body = AdsosCore.BuildViewabilityBatchBody(proof, visibleRatioBps, continuousVisibleMs, _isForeground, anchor, firstViewableAt);
+            yield return PostBatchJson(AdsosCore.PathEventsBatch, body, onAnchor);
         }
 
         public IEnumerator TrackClick(AdsosDecision decision, long timeToClickMs = 0, int visibleRatioBps = 10000)
         {
             if (decision == null || decision.passback || decision.trackers == null) yield break;
             var proof = AdsosCore.ParseProof(decision.trackers.click);
-            var body = AdsosCore.BuildClickBatchBody(proof, timeToClickMs, visibleRatioBps, _isForeground);
+            var body = AdsosCore.BuildClickBatchBody(proof, timeToClickMs, visibleRatioBps, _isForeground, decision.clickId ?? "");
             yield return PostJson(AdsosCore.PathEventsBatch, body);
         }
 
@@ -236,6 +272,28 @@ namespace Adsos.Sdk
             yield return PostJson(AdsosCore.PathEventsBatch, body);
         }
 
+        public IEnumerator RequestAttestationChallenge(string platform, string publisherId, string appId, Action<string> onNonce, string keyId = "")
+        {
+            var body = AdsosCore.BuildAttestationChallengeBody(platform, publisherId, appId, keyId);
+            var baseUrl = (endpoint ?? "").TrimEnd('/');
+            using (var req = new UnityWebRequest(baseUrl + AdsosCore.PathAttestationChallenge, UnityWebRequest.kHttpVerbPOST))
+            {
+                req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(body));
+                req.downloadHandler = new DownloadHandlerBuffer();
+                req.SetRequestHeader("Content-Type", "application/json");
+                if (!string.IsNullOrWhiteSpace(brandId))
+                {
+                    req.SetRequestHeader("X-AdsOS-Brand-ID", brandId.Trim());
+                }
+                req.timeout = timeoutSeconds > 0 ? timeoutSeconds : 8;
+                yield return req.SendWebRequest();
+                var parsed = req.result == UnityWebRequest.Result.Success
+                    ? JsonUtility.FromJson<AdsosAttestationChallengeResponse>(req.downloadHandler.text)
+                    : null;
+                onNonce?.Invoke(parsed?.nonce_id ?? "");
+            }
+        }
+
         public IEnumerator VerifyAttestation(string platform, string publisherId, string appId, string nonceId, string token, long counter = 1, string keyId = "")
         {
             var body = AdsosCore.BuildAttestationVerifyBody(platform, publisherId, appId, nonceId, token, counter, keyId);
@@ -247,13 +305,58 @@ namespace Adsos.Sdk
             return AdsosCore.BuildVastUrl(endpoint, siteId, zoneId, "rewarded", brandId);
         }
 
+        public DualTrackClickResolution ResolveDualTrackClick(AdsosDecision decision)
+        {
+            if (decision == null) return null;
+            return AdsosCore.ResolveDualTrackClick(
+                decision.clickNavigationMode,
+                decision.clickRedirectUrl,
+                decision.resolvedDeepLinkUrl,
+                decision.deepLinkUrl,
+                decision.resolvedLandingUrl,
+                decision.landingUrl,
+                decision.clickId);
+        }
+
         public void OpenSafeLanding(AdsosDecision decision)
         {
             if (decision == null) return;
-            var target = AdsosCore.ResolveSafeLanding(decision.deepLinkUrl, decision.landingUrl);
+            var plan = ResolveDualTrackClick(decision);
+            var target = plan != null ? plan.url : AdsosCore.ResolveSafeLanding(decision.deepLinkUrl, decision.landingUrl);
             if (!string.IsNullOrEmpty(target))
             {
                 Application.OpenURL(target);
+            }
+        }
+
+        private IEnumerator PostBatchJson(string path, string jsonBody, Action<string, string> onAnchor)
+        {
+            var baseUrl = (endpoint ?? "").TrimEnd('/');
+            using (var req = new UnityWebRequest(baseUrl + path, UnityWebRequest.kHttpVerbPOST))
+            {
+                req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(jsonBody));
+                req.downloadHandler = new DownloadHandlerBuffer();
+                req.SetRequestHeader("Content-Type", "application/json");
+                if (!string.IsNullOrWhiteSpace(brandId))
+                {
+                    req.SetRequestHeader("X-AdsOS-Brand-ID", brandId.Trim());
+                }
+                req.timeout = timeoutSeconds > 0 ? timeoutSeconds : 8;
+                yield return req.SendWebRequest();
+                if (onAnchor != null && req.result == UnityWebRequest.Result.Success && !string.IsNullOrEmpty(req.downloadHandler.text))
+                {
+                    var parsed = JsonUtility.FromJson<AdsosBatchResponse>(req.downloadHandler.text);
+                    if (parsed != null)
+                    {
+                        var sig = (parsed.results != null && parsed.results.Length > 0 && !string.IsNullOrEmpty(parsed.results[0].view_anchor_sig))
+                            ? parsed.results[0].view_anchor_sig
+                            : (parsed.view_anchor_sig ?? "");
+                        var firstAt = (parsed.results != null && parsed.results.Length > 0 && !string.IsNullOrEmpty(parsed.results[0].first_viewable_at))
+                            ? parsed.results[0].first_viewable_at
+                            : (parsed.first_viewable_at ?? "");
+                        if (!string.IsNullOrEmpty(sig)) onAnchor(sig, firstAt);
+                    }
+                }
             }
         }
 

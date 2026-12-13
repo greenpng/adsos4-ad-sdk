@@ -11,12 +11,15 @@ import {
   releaseOnNoRender,
   reportAdFeedback,
   requestAd,
+  requestAttestationChallenge,
+  resolveDualTrackClick,
   resolveSafeLanding,
   sanitizePassbackHtml,
   submitCmpReceipt,
   trackClick,
   trackImpression,
   trackViewability,
+  verifyAttestation,
   type AdsosRnConfig,
 } from '../src/index.ts';
 
@@ -175,4 +178,68 @@ test('React Native helpers and banner.tsx render-gating contracts', () => {
   assert.match(bannerSrc, /measureInWindow/);
   assert.match(bannerSrc, /AppState\.addEventListener/);
   assert.match(bannerSrc, /releaseOnNoRender/);
+  assert.match(bannerSrc, /native_feed/);
+});
+
+test('React Native Wave 16 3A: dual-track click_id, two-phase view_anchor_sig, and /v1/attestation/*', async () => {
+  const seen: Array<{ path: string; body: Record<string, unknown> }> = [];
+  const srv = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      seen.push({ path: req.url ?? '', body: parsed });
+      if (req.url === '/v1/attestation/challenge') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, nonce_id: 'n_rn_1' }));
+        return;
+      }
+      if (req.url === '/v1/attestation/verify') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, verified: true }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, view_anchor_sig: 'vsig_rn_1' }));
+    });
+  });
+
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  try {
+    const port = (srv.address() as { port: number }).port;
+    const cfg: AdsosRnConfig = { endpoint: `http://127.0.0.1:${port}`, fetchImpl: fetch };
+    const ch = await requestAttestationChallenge(cfg, { platform: 'android', publisherId: 'p1', appId: 'com.demo.rn' });
+    assert.equal(ch.nonceId, 'n_rn_1');
+    const ver = await verifyAttestation(cfg, { platform: 'android', publisherId: 'p1', appId: 'com.demo.rn', nonceId: ch.nonceId, token: 'dummy_rn_attest' });
+    assert.equal(ver.attestation.token, 'dummy_rn_attest');
+
+    const dec = {
+      requestId: 'r_rn_3a', auctionId: 'a1', campaignId: 'c1', creativeId: 'cr1',
+      billingModel: 'vCPM', format: 'native_feed', width: 320, height: 180, kind: 'image',
+      clickId: 'clk_rn_3a',
+      clickNavigationMode: 'direct_async' as const,
+      clickRedirectUrl: 'https://ads.example/v1/click?rid=r_rn_3a',
+      resolvedLandingUrl: 'https://adv.example/rn?cid=clk_rn_3a',
+      resolvedDeepLinkUrl: 'myapp://rn?cid=clk_rn_3a',
+      viewAnchorToken: 'dummy_anchor_rn',
+      trackers: {
+        impression: 'https://ads.example/v1/imp?rid=r_rn_3a&exp=1999999999&sig=i',
+        viewability: 'https://ads.example/v1/view?rid=r_rn_3a&exp=1999999999&sig=v',
+        click: 'https://ads.example/v1/click?rid=r_rn_3a&exp=1999999999&sig=c',
+      },
+    };
+    const plan = resolveDualTrackClick(dec);
+    assert.equal(plan.mode, 'direct_async');
+    assert.ok(plan.url && plan.url.includes('cid=clk_rn_3a'));
+
+    await trackImpression(cfg, dec, true);
+    await trackViewability(cfg, dec, 6000, 1200, true, { viewAnchorSig: 'vsig_rn_1' });
+    await trackClick(cfg, dec, { visibleRatioBps: 6000, timeToClickMs: 300 });
+    const viewEv = seen.find((s) => s.path === '/v1/events/batch' && (s.body.events as Array<Record<string, unknown>>)[0].event_type === 'viewability');
+    assert.equal((viewEv!.body.events as Array<Record<string, unknown>>)[0].view_anchor_sig, 'vsig_rn_1');
+    const clkEv = seen.find((s) => s.path === '/v1/events/batch' && (s.body.events as Array<Record<string, unknown>>)[0].event_type === 'click');
+    assert.equal((clkEv!.body.events as Array<Record<string, unknown>>)[0].event_id, 'clk_rn_3a');
+  } finally {
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+  }
 });

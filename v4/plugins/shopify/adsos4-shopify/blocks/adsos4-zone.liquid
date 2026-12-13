@@ -23,6 +23,10 @@ window.__ADSOS4_SHOPIFY_CONFIG__ = {
   cmpMode: {{ block.settings.cmp_mode | json }},
   antiAdblockProxy: {{ block.settings.anti_adblock_proxy | json }},
   anti_adblock_proxy: {{ block.settings.anti_adblock_proxy | json }},
+  trackerId: {{ block.settings.tracker_id | json }},
+  tracker_id: {{ block.settings.tracker_id | json }},
+  commissionAmountBasis: {{ block.settings.commission_amount_basis | default: 'net_merchandise_ex_tax_shipping' | json }},
+  commission_amount_basis: {{ block.settings.commission_amount_basis | default: 'net_merchandise_ex_tax_shipping' | json }},
   locale: {{ block.settings.locale | default: request.locale.iso_code | json }}
 };
 </script>
@@ -57,6 +61,17 @@ window.__ADSOS4_SHOPIFY_CONFIG__ = {
     {"type": "checkbox", "id": "cmp_enabled", "label": "CMP Enabled", "default": true},
     {"type": "text", "id": "cmp_mode", "label": "CMP Mode", "default": "auto"},
     {"type": "checkbox", "id": "anti_adblock_proxy", "label": "Anti-Adblock First-Party Proxy (/apps/adsos4)", "default": true},
+    {"type": "text", "id": "tracker_id", "label": "S2S / Webhook Tracker ID (optional)", "default": ""},
+    {
+      "type": "select",
+      "id": "commission_amount_basis",
+      "label": "Commission Amount Basis",
+      "default": "net_merchandise_ex_tax_shipping",
+      "options": [
+        {"value": "net_merchandise_ex_tax_shipping", "label": "Net Merchandise (ex. tax & shipping)"},
+        {"value": "order_total_gross", "label": "Order Total (gross)"}
+      ]
+    },
     {"type": "text", "id": "locale", "label": "Locale", "default": "auto"}
   ]
 }

@@ -73,13 +73,14 @@ class Plugin implements PluginInterface
 
     public static function config(Form $form): void
     {
-        $form->addInput(new Text('displayOrigin', null, '', _t('Display Origin URL')));
-        $form->addInput(new Text('publisherApiOrigin', null, '', _t('Publisher API Origin URL')));
-        $form->addInput(new Text('brandId', null, '', _t('Brand ID (optional; empty uses host routing)')));
-        $form->addInput(new Text('proxySecret', null, '', _t('Proxy HMAC Secret')));
-        $form->addInput(new Text('siteId', null, '', _t('Site ID')));
-        $form->addInput(new Text('defaultZoneId', null, '', _t('Default Zone ID')));
-        $form->addInput(new Text('zoneId', null, '', _t('Zone ID')));
+        $bundled = self::bundledConfig();
+        $form->addInput(new Text('displayOrigin', null, (string) ($bundled['display_origin'] ?? ($bundled['sdk_origin'] ?? '')), _t('Display Origin URL')));
+        $form->addInput(new Text('publisherApiOrigin', null, (string) ($bundled['publisher_api_origin'] ?? ''), _t('Publisher API Origin URL')));
+        $form->addInput(new Text('brandId', null, (string) ($bundled['brand_id'] ?? ''), _t('Brand ID (optional; empty uses host routing)')));
+        $form->addInput(new Text('proxySecret', null, (string) ($bundled['proxy_secret'] ?? ''), _t('Proxy HMAC Secret')));
+        $form->addInput(new Text('siteId', null, (string) ($bundled['site_id'] ?? ''), _t('Site ID')));
+        $form->addInput(new Text('defaultZoneId', null, (string) ($bundled['default_zone_id'] ?? ($bundled['zone_id'] ?? '')), _t('Default Zone ID')));
+        $form->addInput(new Text('zoneId', null, (string) ($bundled['zone_id'] ?? ''), _t('Zone ID')));
         $form->addInput(new Select('format', [
             'banner' => 'Banner',
             'sticky_bar' => 'Sticky Bar',
@@ -89,7 +90,7 @@ class Plugin implements PluginInterface
             'out_stream' => 'Out-Stream Video',
             'slider' => 'Slider',
         ], 'banner', _t('Ad Format')));
-        $form->addInput(new Text('locale', null, 'auto', _t('Locale')));
+        $form->addInput(new Text('locale', null, (string) (($bundled['locale'] ?? '') ?: 'auto'), _t('Locale')));
         $form->addInput(new Radio('cmpEnabled', ['1' => _t('Enabled'), '0' => _t('Disabled')], '1', _t('CMP Enabled')));
         $form->addInput(new Radio('antiAdblockProxy', ['1' => _t('Enabled'), '0' => _t('Disabled')], '1', _t('Anti-Adblock First-Party Proxy')));
     }
@@ -111,22 +112,28 @@ class Plugin implements PluginInterface
     public static function getSettings(): array
     {
         $cfg = Options::alloc()->plugin('Adsos4Publisher');
-        $defaultZone = (string) ($cfg->defaultZoneId ?? ($cfg->zoneId ?? ''));
+        $bundled = self::bundledConfig();
+        $defaultZone = (string) (($cfg->defaultZoneId ?? '') ?: ($cfg->zoneId ?? '') ?: ($bundled['default_zone_id'] ?? ($bundled['zone_id'] ?? '')));
         $cmpEnabled = isset($cfg->cmpEnabled) ? ((string) $cfg->cmpEnabled !== '0') : true;
         $antiAdblock = isset($cfg->antiAdblockProxy) ? ((string) $cfg->antiAdblockProxy !== '0') : true;
         $configuredKey = (string) ($cfg->proxySecret ?? '');
-        $signingKey = $configuredKey !== '' ? $configuredKey : (string) (self::bundledConfig()['proxy_secret'] ?? '');
+        $signingKey = $configuredKey !== '' ? $configuredKey : (string) ($bundled['proxy_secret'] ?? '');
+        $displayOrigin = rtrim((string) (($cfg->displayOrigin ?? '') ?: ($bundled['display_origin'] ?? ($bundled['sdk_origin'] ?? ''))), '/');
+        $pubApiOrigin = rtrim((string) (($cfg->publisherApiOrigin ?? '') ?: ($bundled['publisher_api_origin'] ?? '')), '/');
+        $brandId = (string) (($cfg->brandId ?? '') ?: ($bundled['brand_id'] ?? ''));
+        $siteId = (string) (($cfg->siteId ?? '') ?: ($bundled['site_id'] ?? ''));
+        $locale = (string) (($cfg->locale ?? '') ?: ($bundled['locale'] ?? 'auto'));
         return [
-            'brand_id'             => (string) ($cfg->brandId ?? ''),
+            'brand_id'             => $brandId,
             'proxy_secret'         => $signingKey,
-            'site_id'              => (string) ($cfg->siteId ?? ''),
+            'site_id'              => $siteId,
             'default_zone_id'      => $defaultZone,
-            'display_origin'       => rtrim((string) ($cfg->displayOrigin ?? ''), '/'),
-            'publisher_api_origin' => rtrim((string) ($cfg->publisherApiOrigin ?? ''), '/'),
+            'display_origin'       => $displayOrigin,
+            'publisher_api_origin' => $pubApiOrigin,
             'format'               => (string) ($cfg->format ?? 'banner'),
-            'locale'               => (string) (($cfg->locale ?? '') ?: 'auto'),
+            'locale'               => $locale !== '' ? $locale : 'auto',
             'cmp_enabled'          => $cmpEnabled,
-            'cmp_mode'             => $cmpEnabled ? 'auto' : 'off',
+            'cmp_mode'             => $cmpEnabled ? (string) ($bundled['cmp_mode'] ?? 'auto') : 'off',
             'anti_adblock_proxy'   => $antiAdblock,
         ];
     }
@@ -193,18 +200,27 @@ class Plugin implements PluginInterface
         if ($cfg['brand_id'] !== '') {
             $headers[] = 'X-AdsOS-Brand-ID: ' . $cfg['brand_id'];
         }
-        $ch = curl_init($pubApi . '/v1/sites/' . rawurlencode($cfg['site_id']) . '/ads-txt');
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => 5,
-            CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_HTTPHEADER => $headers,
-        ]);
-        $resp = (string) curl_exec($ch);
-        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-        return $code === 200 ? $resp : '';
+        $candidates = [
+            $pubApi . '/v1/public/ads.txt?site_id=' . rawurlencode($cfg['site_id']),
+            $pubApi . '/v1/sites/' . rawurlencode($cfg['site_id']) . '/ads-txt',
+        ];
+        foreach ($candidates as $url) {
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => 5,
+                CURLOPT_SSL_VERIFYPEER => true,
+                CURLOPT_SSL_VERIFYHOST => 2,
+                CURLOPT_HTTPHEADER => $headers,
+            ]);
+            $resp = (string) curl_exec($ch);
+            $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($code === 200 && trim($resp) !== '') {
+                return $resp;
+            }
+        }
+        return '';
     }
 
     public static function strictProxy(

@@ -1,11 +1,18 @@
 // AdsOS 4.0 Cocos Creator Banner View — MIT License
 import type { AdsosClient, AdRequestInput, Decision } from './AdsosClient.ts';
-import { COMPLIANCE_I18N_LABELS, computeRectVisibilityBps, resolveSafeLanding, sanitizePassbackHtml } from './AdsosClient.ts';
+import {
+  COMPLIANCE_I18N_LABELS,
+  computeRectVisibilityBps,
+  resolveDualTrackClick,
+  resolveSafeLanding,
+  sanitizePassbackHtml,
+} from './AdsosClient.ts';
 
 export interface CocosBannerCallbacks {
   parentNode?: any;
   domContainer?: any;
   locale?: string;
+  requireViewportPixelForImpression?: boolean;
   onRendered?: (decision: Decision) => void;
   onPassback?: (passbackHtml: string) => void;
   onClick?: (decision: Decision, landingUrl: string | null) => void;
@@ -21,9 +28,11 @@ export class AdsosBannerView {
   private decision: Decision | null = null;
   private lastInput: AdRequestInput | null = null;
   private passbackHtml = '';
+  private assetLoaded = false;
   private rendered = false;
   private renderFailed = false;
   private closed = false;
+  private anchored = false;
   private renderedAtMs = 0;
   private visibleSinceMs = 0;
   private lastRatioBps = 10000;
@@ -37,9 +46,11 @@ export class AdsosBannerView {
 
   async load(input: AdRequestInput): Promise<Decision | null> {
     this.lastInput = input;
+    this.assetLoaded = false;
     this.rendered = false;
     this.renderFailed = false;
     this.closed = false;
+    this.anchored = false;
     this.passbackHtml = '';
     this.visibleSinceMs = 0;
     this.renderedAtMs = 0;
@@ -73,8 +84,17 @@ export class AdsosBannerView {
     return this.closed;
   }
 
-  async confirmRendered(): Promise<number> {
+  private requiresPixelGate(decision: Decision): boolean {
+    return Boolean(this.callbacks.requireViewportPixelForImpression) ||
+      String(decision.format || '').toLowerCase() === 'native_feed';
+  }
+
+  async confirmRendered(visibleRatioBps?: number): Promise<number> {
     if (!this.decision || this.rendered || this.renderFailed || this.passbackHtml || this.closed) {
+      return 0;
+    }
+    this.assetLoaded = true;
+    if (this.requiresPixelGate(this.decision) && (typeof visibleRatioBps !== 'number' || visibleRatioBps <= 0)) {
       return 0;
     }
     this.rendered = true;
@@ -95,12 +115,15 @@ export class AdsosBannerView {
   async handleClick(): Promise<string | null> {
     if (!this.decision || this.passbackHtml || this.closed) return null;
     const elapsed = this.renderedAtMs > 0 ? Math.max(0, Date.now() - this.renderedAtMs) : 0;
-    await this.client.trackClick(this.decision, {
-      timeToClickMs: elapsed,
-      visibleRatioBps: this.lastRatioBps,
-      pageVisible: true,
-    });
-    const safeUrl = resolveSafeLanding(this.decision);
+    const clickPlan = resolveDualTrackClick(this.decision);
+    if (!clickPlan || clickPlan.shouldPostAsyncClick) {
+      await this.client.trackClick(this.decision, {
+        timeToClickMs: elapsed,
+        visibleRatioBps: this.lastRatioBps,
+        pageVisible: true,
+      });
+    }
+    const safeUrl = clickPlan ? clickPlan.url : resolveSafeLanding(this.decision);
     if (safeUrl) {
       const ccObj = (globalThis as any).cc;
       if (ccObj?.sys?.openURL) {
@@ -181,16 +204,31 @@ export class AdsosBannerView {
   }
 
   async onTickVisibility(x: number, y: number, w: number, h: number, winW: number, winH: number, nowMs: number): Promise<boolean> {
-    if (!this.decision || !this.rendered || this.passbackHtml || this.closed) return false;
+    if (!this.decision || this.passbackHtml || this.closed) return false;
     const bps = computeRectVisibilityBps(x, y, w, h, winW, winH);
     this.lastRatioBps = bps;
+    if (!this.rendered) {
+      if (this.assetLoaded && bps > 0) {
+        await this.confirmRendered(bps);
+      } else {
+        return false;
+      }
+    }
+    const isVideo = String(this.decision.kind || '').toLowerCase() === 'video' || Boolean(this.decision.videoUrl);
+    const minVisibleMs = isVideo ? 2000 : 1000;
     if (bps < 5000) {
       this.visibleSinceMs = 0;
       return false;
     }
+    if (!this.anchored) {
+      this.anchored = true;
+      this.visibleSinceMs = nowMs;
+      await this.client.trackViewability(this.decision, bps, 0, true);
+      return false;
+    }
     if (this.visibleSinceMs === 0) this.visibleSinceMs = nowMs;
     const elapsed = nowMs - this.visibleSinceMs;
-    if (elapsed >= 1000) {
+    if (elapsed >= minVisibleMs) {
       await this.client.trackViewability(this.decision, bps, elapsed, true);
       return true;
     }

@@ -265,7 +265,13 @@ namespace Adsos.Sdk.Core
             return sb.ToString();
         }
 
-        public static string BuildViewabilityBatchBody(TrackerProof proof, int visibleRatioBps, long continuousVisibleMs, bool pageVisible = true)
+        public static string BuildViewabilityBatchBody(
+            TrackerProof proof,
+            int visibleRatioBps,
+            long continuousVisibleMs,
+            bool pageVisible = true,
+            string viewAnchorSig = "",
+            string firstViewableAt = "")
         {
             var sb = new StringBuilder("{\"events\":[{");
             sb.Append("\"request_id\":\"").Append(JsonEscape(proof?.rid ?? "")).Append("\",");
@@ -276,14 +282,25 @@ namespace Adsos.Sdk.Core
             sb.Append("\"continuous_visible_ms\":").Append(continuousVisibleMs.ToString(CultureInfo.InvariantCulture)).Append(",");
             sb.Append("\"page_visible\":").Append(pageVisible ? "true" : "false").Append(",");
             sb.Append("\"occluded\":false");
+            if (!string.IsNullOrEmpty(viewAnchorSig))
+                sb.Append(",\"view_anchor_sig\":\"").Append(JsonEscape(viewAnchorSig)).Append("\"");
+            if (!string.IsNullOrEmpty(firstViewableAt))
+                sb.Append(",\"first_viewable_at\":\"").Append(JsonEscape(firstViewableAt)).Append("\"");
             sb.Append("}]}");
             return sb.ToString();
         }
 
-        public static string BuildClickBatchBody(TrackerProof proof, long timeToClickMs, int visibleRatioBps, bool pageVisible = true)
+        public static string BuildClickBatchBody(
+            TrackerProof proof,
+            long timeToClickMs,
+            int visibleRatioBps,
+            bool pageVisible = true,
+            string clickId = "")
         {
             var sb = new StringBuilder("{\"events\":[{");
             sb.Append("\"request_id\":\"").Append(JsonEscape(proof?.rid ?? "")).Append("\",");
+            if (!string.IsNullOrEmpty(clickId))
+                sb.Append("\"event_id\":\"").Append(JsonEscape(clickId)).Append("\",");
             sb.Append("\"event_type\":\"click\",");
             sb.Append("\"exp\":\"").Append(JsonEscape(proof?.exp ?? "")).Append("\",");
             sb.Append("\"sig\":\"").Append(JsonEscape(proof?.sig ?? "")).Append("\",");
@@ -292,6 +309,52 @@ namespace Adsos.Sdk.Core
             sb.Append("\"page_visible\":").Append(pageVisible ? "true" : "false");
             sb.Append("}]}");
             return sb.ToString();
+        }
+
+        public static string InjectClickIdQuery(string url, string clickId)
+        {
+            if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(clickId)) return url;
+            if (url.IndexOf("cid=", StringComparison.OrdinalIgnoreCase) >= 0) return url;
+            var sep = url.IndexOf('?') >= 0 ? "&" : "?";
+            return url + sep + "cid=" + Uri.EscapeDataString(clickId.Trim());
+        }
+
+        public static DualTrackClickResolution ResolveDualTrackClick(
+            string clickNavigationMode,
+            string clickRedirectUrl,
+            string resolvedDeepLinkUrl,
+            string deepLinkUrl,
+            string resolvedLandingUrl,
+            string landingUrl,
+            string clickId)
+        {
+            var mode = (clickNavigationMode ?? "").Trim().ToLowerInvariant();
+            var dl = !string.IsNullOrWhiteSpace(resolvedDeepLinkUrl) ? resolvedDeepLinkUrl.Trim() : (deepLinkUrl ?? "").Trim();
+            var ln = !string.IsNullOrWhiteSpace(resolvedLandingUrl) ? resolvedLandingUrl.Trim() : (landingUrl ?? "").Trim();
+            var redir = (clickRedirectUrl ?? "").Trim();
+            var isHttpLanding = ln.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || ln.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
+            if (mode == "redirect" || (string.IsNullOrEmpty(mode) && string.IsNullOrEmpty(dl) && !string.IsNullOrEmpty(redir) && isHttpLanding))
+            {
+                if (redir.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || redir.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+                {
+                    return new DualTrackClickResolution
+                    {
+                        mode = "redirect",
+                        url = redir,
+                        shouldPostAsyncClick = false,
+                        clickId = clickId ?? ""
+                    };
+                }
+            }
+            var safe = ResolveSafeLanding(dl, ln);
+            if (string.IsNullOrEmpty(safe)) return null;
+            return new DualTrackClickResolution
+            {
+                mode = "direct_async",
+                url = InjectClickIdQuery(safe, clickId),
+                shouldPostAsyncClick = true,
+                clickId = clickId ?? ""
+            };
         }
 
         public static string BuildAdFeedbackBody(
@@ -518,5 +581,13 @@ namespace Adsos.Sdk.Core
         public string rid = "";
         public string exp = "";
         public string sig = "";
+    }
+
+    public sealed class DualTrackClickResolution
+    {
+        public string mode = "direct_async";
+        public string url = "";
+        public bool shouldPostAsyncClick = true;
+        public string clickId = "";
     }
 }

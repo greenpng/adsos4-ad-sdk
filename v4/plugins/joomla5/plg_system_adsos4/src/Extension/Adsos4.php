@@ -55,25 +55,50 @@ final class Adsos4 extends CMSPlugin
 
     public function getSettings(): array
     {
+        $bundled     = self::bundledConfig();
         $defaultZone = (string) $this->params->get('default_zone_id', '');
         $zoneId      = (string) $this->params->get('zone_id', '');
-        $cmpEnabled  = (bool) $this->params->get('cmp_enabled', true);
+        if ($defaultZone === '' && $zoneId === '') {
+            $defaultZone = (string) ($bundled['default_zone_id'] ?? ($bundled['zone_id'] ?? ''));
+            $zoneId      = (string) ($bundled['zone_id'] ?? $defaultZone);
+        }
+        $cmpEnabled    = (bool) $this->params->get('cmp_enabled', true);
         $configuredKey = (string) $this->params->get('proxy_secret', '');
-        $signingKey = $configuredKey !== '' ? $configuredKey : (string) (self::bundledConfig()['proxy_secret'] ?? '');
+        $signingKey    = $configuredKey !== '' ? $configuredKey : (string) ($bundled['proxy_secret'] ?? '');
+        $displayOrigin = rtrim((string) $this->params->get('display_origin', ''), '/');
+        if ($displayOrigin === '') {
+            $displayOrigin = rtrim((string) ($bundled['display_origin'] ?? ($bundled['sdk_origin'] ?? '')), '/');
+        }
+        $pubApiOrigin = rtrim((string) $this->params->get('publisher_api_origin', ''), '/');
+        if ($pubApiOrigin === '') {
+            $pubApiOrigin = rtrim((string) ($bundled['publisher_api_origin'] ?? ''), '/');
+        }
+        $brandId = (string) $this->params->get('brand_id', '');
+        if ($brandId === '' && isset($bundled['brand_id'])) {
+            $brandId = (string) $bundled['brand_id'];
+        }
+        $siteId = (string) $this->params->get('site_id', '');
+        if ($siteId === '' && isset($bundled['site_id'])) {
+            $siteId = (string) $bundled['site_id'];
+        }
+        $locale = (string) $this->params->get('locale', 'auto');
+        if (($locale === '' || $locale === 'auto') && !empty($bundled['locale'])) {
+            $locale = (string) $bundled['locale'];
+        }
         return [
-            'display_origin'       => rtrim((string) $this->params->get('display_origin', ''), '/'),
-            'publisher_api_origin' => rtrim((string) $this->params->get('publisher_api_origin', ''), '/'),
-            'brand_id'             => (string) $this->params->get('brand_id', ''),
+            'display_origin'       => $displayOrigin,
+            'publisher_api_origin' => $pubApiOrigin,
+            'brand_id'             => $brandId,
             'proxy_secret'         => $signingKey,
-            'site_id'              => (string) $this->params->get('site_id', ''),
+            'site_id'              => $siteId,
             'default_zone_id'      => $defaultZone !== '' ? $defaultZone : $zoneId,
             'zone_id'              => $zoneId !== '' ? $zoneId : $defaultZone,
             'format'               => (string) $this->params->get('format', 'banner'),
             'slot_positions'       => (string) $this->params->get('slot_positions', 'after_title'),
             'cmp_enabled'          => $cmpEnabled,
-            'cmp_mode'             => $cmpEnabled ? (string) $this->params->get('cmp_mode', 'auto') : 'off',
+            'cmp_mode'             => $cmpEnabled ? (string) $this->params->get('cmp_mode', (string) ($bundled['cmp_mode'] ?? 'auto')) : 'off',
             'anti_adblock_proxy'   => (bool) $this->params->get('anti_adblock_proxy', true),
-            'locale'               => (string) $this->params->get('locale', 'auto'),
+            'locale'               => $locale,
         ];
     }
 
@@ -149,12 +174,17 @@ final class Adsos4 extends CMSPlugin
         if ($cfg['brand_id'] !== '') {
             $headers['X-AdsOS-Brand-ID'] = $cfg['brand_id'];
         }
-        $resp = $http->get(
+        $candidates = [
+            $pubApi . '/v1/public/ads.txt?site_id=' . rawurlencode($cfg['site_id']),
             $pubApi . '/v1/sites/' . rawurlencode($cfg['site_id']) . '/ads-txt',
-            $headers,
-            5
-        );
-        return $resp->code === 200 ? (string) $resp->body : '';
+        ];
+        foreach ($candidates as $url) {
+            $resp = $http->get($url, $headers, 5);
+            if ($resp->code === 200 && trim((string) $resp->body) !== '') {
+                return (string) $resp->body;
+            }
+        }
+        return '';
     }
 
     public function proxyRequest(string $method, string $path, string $body = ''): array

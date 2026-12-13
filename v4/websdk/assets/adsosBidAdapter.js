@@ -20,14 +20,16 @@
 
   function isBidRequestValid(bid) {
     var p = bid && bid.params;
+    var siteId = p && (p.siteId || p.site_id);
+    var zoneId = p && (p.zoneId || p.zone_id);
     return Boolean(
       p &&
         typeof p.endpoint === 'string' &&
         (p.endpoint.indexOf('https://') === 0 || p.endpoint.indexOf('http://') === 0) &&
-        typeof p.siteId === 'string' &&
-        p.siteId !== '' &&
-        typeof p.zoneId === 'string' &&
-        p.zoneId !== ''
+        typeof siteId === 'string' &&
+        siteId !== '' &&
+        typeof zoneId === 'string' &&
+        zoneId !== ''
     );
   }
 
@@ -71,17 +73,30 @@
       undefined;
     var navGpc = typeof navigator !== 'undefined' && navigator.globalPrivacyControl === true;
     var ortbGpc = Boolean(ortb2.regs && ortb2.regs.ext && Number(ortb2.regs.ext.gpc) === 1);
+    var brandId = String(first.brandId || first.brand_id || '').trim();
+    var siteId = String(first.siteId || first.site_id || '').trim();
+    var coppa = Boolean(
+      (ortb2.regs && (Number(ortb2.regs.coppa) === 1 || ortb2.regs.coppa === true)) ||
+      first.coppa === true ||
+      first.coppaChildDirected === true ||
+      first.coppa_child_directed === true
+    );
+    var cmpGlobal = typeof globalThis !== 'undefined' ? (globalThis.AdsOSCMP || globalThis.AdsosCMP || null) : null;
+    var cmpConsent = cmpGlobal && typeof cmpGlobal.getConsent === 'function' ? cmpGlobal.getConsent() : null;
 
     var payload = {
-      siteId: first.siteId,
-      publisherId: first.publisherId || '',
+      siteId: siteId,
+      site_id: siteId,
+      publisherId: first.publisherId || first.publisher_id || '',
       pageUrl: (br.refererInfo && br.refererInfo.page) || (typeof location !== 'undefined' ? location.href : ''),
       currency: String(currency).toUpperCase(),
       bids: validBidRequests.map(function (b) {
         var mt = detectMediaType(b);
+        var zId = String(b.params.zoneId || b.params.zone_id || '').trim();
         return {
           bidId: b.bidId,
-          zoneId: b.params.zoneId,
+          zoneId: zId,
+          zone_id: zId,
           sizes: extractSizes(b),
           bidFloor: typeof b.params.bidFloor === 'number' ? b.params.bidFloor : 0,
           bidFloorCurrency: (b.params.bidFloorCurrency || currency || 'USD').toUpperCase(),
@@ -90,23 +105,53 @@
         };
       }),
     };
+    if (brandId) {
+      payload.brand_id = brandId;
+    }
     if (br.gdprConsent && (br.gdprConsent.gdprApplies === true || br.gdprConsent.consentString)) {
       payload.gdprConsent = {
         gdprApplies: Boolean(br.gdprConsent.gdprApplies),
         consentString: br.gdprConsent.consentString || '',
       };
+    } else if (cmpConsent && (cmpConsent.region === 'GDPR' || cmpConsent.tcf)) {
+      payload.gdprConsent = {
+        gdprApplies: cmpConsent.region === 'GDPR',
+        consentString: cmpConsent.tcf || '',
+      };
     }
     if (br.uspConsent) {
       payload.uspConsent = String(br.uspConsent);
+    } else if (cmpConsent && cmpConsent.ccpa) {
+      payload.uspConsent = String(cmpConsent.ccpa);
     }
     if (br.gppConsent && (br.gppConsent.gppString || Array.isArray(br.gppConsent.applicableSections))) {
       payload.gppString = br.gppConsent.gppString || '';
       if (Array.isArray(br.gppConsent.applicableSections)) {
         payload.gppSid = br.gppConsent.applicableSections.slice();
       }
+    } else if (cmpConsent && (cmpConsent.gpp || cmpConsent.gppSid)) {
+      payload.gppString = cmpConsent.gpp || '';
+      if (cmpConsent.gppSid) {
+        payload.gppSid = String(cmpConsent.gppSid).split(',').map(Number).filter(function (n) { return !isNaN(n); });
+      }
     }
-    if (navGpc || ortbGpc) {
+    if (navGpc || ortbGpc || (cmpConsent && cmpConsent.gpc)) {
       payload.gpc = true;
+    }
+    if (coppa) {
+      payload.coppaChildDirected = true;
+    }
+    if (typeof first.visitorAge === 'number' && first.visitorAge > 0) {
+      payload.visitorAge = Math.floor(first.visitorAge);
+    }
+    if (first.piplConsent !== undefined || (cmpConsent && cmpConsent.piplConsent !== undefined)) {
+      payload.piplConsent = first.piplConsent !== undefined ? Boolean(first.piplConsent) : Boolean(cmpConsent.piplConsent);
+    }
+    if (first.piplCrossBorderConsent !== undefined || (cmpConsent && cmpConsent.piplCrossBorderConsent !== undefined)) {
+      payload.piplCrossBorderConsent = first.piplCrossBorderConsent !== undefined ? Boolean(first.piplCrossBorderConsent) : Boolean(cmpConsent.piplCrossBorderConsent);
+    }
+    if (first.consentModeV2 || (cmpConsent && cmpConsent.consentModeV2)) {
+      payload.consentModeV2 = first.consentModeV2 || cmpConsent.consentModeV2;
     }
     if (schain) {
       payload.schain = schain;
@@ -132,11 +177,15 @@
     if (typeof document !== 'undefined' && document.title) {
       payload.pageTitle = String(document.title).slice(0, 256);
     }
+    var reqOptions = { contentType: 'application/json', withCredentials: false };
+    if (brandId) {
+      reqOptions.customHeaders = { 'X-AdsOS-Brand-ID': brandId };
+    }
     return {
       method: 'POST',
       url: url,
       data: JSON.stringify(payload),
-      options: { contentType: 'application/json', withCredentials: false },
+      options: reqOptions,
     };
   }
 
@@ -208,9 +257,51 @@
     return syncs;
   }
 
+  function isImpGetUrl(rawUrl) {
+    try {
+      var u = new URL(String(rawUrl || ''), 'https://adsos.invalid');
+      var pathParam = (u.searchParams.get('path') || '').split('?')[0];
+      return /\/v1\/imp$/.test(u.pathname || '') || pathParam === '/v1/imp';
+    } catch (_) {
+      return /\/v1\/imp(?:\?|$)/.test(String(rawUrl || ''));
+    }
+  }
+
+  function ensureRenderedParam(rawUrl) {
+    if (!isImpGetUrl(rawUrl)) return rawUrl;
+    try {
+      var u = new URL(String(rawUrl));
+      if (!u.searchParams.has('rendered')) {
+        u.searchParams.set('rendered', '1');
+      }
+      return u.toString();
+    } catch (_) {
+      return rawUrl;
+    }
+  }
+
   function fireBeacon(url, body) {
     if (!url || typeof url !== 'string') return false;
     try {
+      // [P0-RTB-03]: /v1/imp billing win beacons use GET (prefer fetch keepalive / Image)
+      // to avoid 404/405 when sendBeacon forces POST on GET-only /v1/imp endpoints;
+      // falls back to POST /v1/imp via sendBeacon when fetch/Image are unavailable.
+      if (!body && isImpGetUrl(url)) {
+        var impUrl = ensureRenderedParam(url);
+        if (typeof fetch === 'function') {
+          fetch(impUrl, { method: 'GET', keepalive: true }).catch(function () {});
+          return true;
+        }
+        if (typeof Image !== 'undefined') {
+          var impImg = new Image();
+          impImg.src = impUrl;
+          return true;
+        }
+        if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+          return navigator.sendBeacon(impUrl, '');
+        }
+        return false;
+      }
       if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
         return navigator.sendBeacon(url, body ? JSON.stringify(body) : '');
       }

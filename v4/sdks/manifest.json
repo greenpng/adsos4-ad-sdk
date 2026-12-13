@@ -1,8 +1,13 @@
 {
   "schema_version": "adsos4-host-sdks-v2",
-  "target_api_version": "4.10.0",
+  "target_api_version": "4.16.0",
   "legacy_v3_runtime_dependency": false,
-  "required_endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+  "required_endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release", "/v1/attestation/challenge", "/v1/attestation/verify"],
+  "contract_vectors": {
+    "consent_fields": ["region", "tcf", "gpp", "gppSid", "ccpa", "gpc", "consentModeV2", "piplConsent", "piplCrossBorderConsent", "coppaChildDirected", "visitorAge", "purposeConsents", "withdrawn", "denied"],
+    "dual_track_click_fields": ["clickId", "resolvedLandingUrl", "resolvedDeepLinkUrl", "clickRedirectUrl", "clickNavigationMode", "viewAnchorToken"],
+    "vcpm_anchor_fields": ["view_anchor_sig", "first_viewable_at", "continuous_visible_ms", "visible_ratio_bps"]
+  },
   "sdks": [
     {
       "id": "android",
@@ -16,7 +21,7 @@
         "android/src/main/java/io/adsos/sdk/AdsosClient.kt",
         "android/src/main/java/io/adsos/sdk/AdsosBannerView.kt"
       ],
-      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release", "/v1/attestation/challenge", "/v1/attestation/verify"],
       "local_build_status": "SKIP",
       "local_build_reason": "Android SDK / Gradle toolchain not installed on this Linux build host; validated via Go contract & smoke harness"
     },
@@ -31,7 +36,7 @@
         "ios/Sources/AdsosSDK/AdsosClient.swift",
         "ios/Sources/AdsosSDK/AdsosBannerView.swift"
       ],
-      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release", "/v1/attestation/challenge", "/v1/attestation/verify"],
       "local_build_status": "SKIP",
       "local_build_reason": "Xcode / Swift toolchain unavailable on Linux build host; validated via Go contract & smoke harness"
     },
@@ -48,7 +53,7 @@
         "unity/Runtime/AdsosClient.cs",
         "unity/Runtime/AdsosBannerView.cs"
       ],
-      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release", "/v1/attestation/challenge", "/v1/attestation/verify"],
       "local_build_status": "PASS",
       "local_build_reason": "Unity pure C# core verified via AdsosCoreTests & contract checks"
     },
@@ -65,7 +70,7 @@
         "cocos-creator/src/AdsosBannerView.ts",
         "cocos-creator/src/AdsosRewardedAd.ts"
       ],
-      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release", "/v1/attestation/challenge", "/v1/attestation/verify"],
       "local_build_status": "PASS",
       "local_build_reason": "Validated via Node 22 TypeScript test runner & Wave 10 smoke harness"
     },
@@ -80,7 +85,7 @@
         "flutter/lib/adsos.dart",
         "flutter/lib/adsos_banner.dart"
       ],
-      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release", "/v1/attestation/challenge", "/v1/attestation/verify"],
       "local_build_status": "SKIP",
       "local_build_reason": "Flutter / Dart SDK toolchain not installed on this Linux build host; validated via Go contract & smoke harness"
     },
@@ -96,7 +101,7 @@
         "react-native/src/index.ts",
         "react-native/src/banner.tsx"
       ],
-      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release", "/v1/attestation/challenge", "/v1/attestation/verify"],
       "local_build_status": "PASS",
       "local_build_reason": "Validated via Node 22 TypeScript test runner & Wave 10 smoke harness"
     },
@@ -112,7 +117,7 @@
         "uni-app/src/adsos.js",
         "uni-app/src/adsos-banner.vue"
       ],
-      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release", "/v1/attestation/challenge", "/v1/attestation/verify"],
       "local_build_status": "PASS",
       "local_build_reason": "Validated via Node test runner & Wave 10 smoke harness"
     },
@@ -128,7 +133,7 @@
         "miniprogram/wechat/components/adsos-ad/adsos-ad.js",
         "miniprogram/wechat/components/adsos-ad/adsos-ad.wxml"
       ],
-      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release", "/v1/attestation/challenge", "/v1/attestation/verify"],
       "local_build_status": "PASS",
       "local_build_reason": "Validated via Node test runner & Wave 10 smoke harness"
     },
@@ -144,7 +149,7 @@
         "miniprogram/alipay/components/adsos-ad/adsos-ad.js",
         "miniprogram/alipay/components/adsos-ad/adsos-ad.axml"
       ],
-      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release", "/v1/attestation/challenge", "/v1/attestation/verify"],
       "local_build_status": "PASS",
       "local_build_reason": "Validated via Node test runner & Wave 10 smoke harness"
     },
@@ -160,7 +165,7 @@
         "miniprogram/douyin/components/adsos-ad/adsos-ad.js",
         "miniprogram/douyin/components/adsos-ad/adsos-ad.ttml"
       ],
-      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release"],
+      "endpoints": ["/v1/ad/request", "/v1/events/batch", "/v1/vast", "/v1/reservations/release", "/v1/attestation/challenge", "/v1/attestation/verify"],
       "local_build_status": "PASS",
       "local_build_reason": "Validated via Node test runner & Wave 10 smoke harness"
     }

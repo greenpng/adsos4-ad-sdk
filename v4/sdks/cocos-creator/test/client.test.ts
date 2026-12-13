@@ -150,6 +150,86 @@ test('Cocos Creator SDK multi-brand, render-gated impression, click, feedback, C
   }
 });
 
+test('Cocos Creator Wave 16 3A: dual-track click_id, two-phase view_anchor_sig, >=1px native_feed gate, and /v1/attestation/*', async () => {
+  const seen: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const srv = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      const body = raw ? JSON.parse(raw) : {};
+      seen.push({ url: req.url || '', body });
+      if (req.url === '/v1/attestation/challenge') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, nonce_id: 'n_cc_1' }));
+        return;
+      }
+      if (req.url === '/v1/attestation/verify') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, verified: true }));
+        return;
+      }
+      if (req.url === '/v1/ad/request') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          ok: true,
+          decision: {
+            requestId: body.requestId,
+            format: 'native_feed',
+            clickId: 'clk_cc_3a',
+            clickNavigationMode: 'direct_async',
+            clickRedirectUrl: 'https://ads.example/v1/click?rid=' + body.requestId,
+            resolvedLandingUrl: 'https://adv.example/cc?cid=clk_cc_3a',
+            resolvedDeepLinkUrl: 'myapp://cc?cid=clk_cc_3a',
+            viewAnchorToken: 'dummy_anchor_cc',
+            trackers: {
+              impression: `https://ads.example/v1/imp?rid=${body.requestId}&exp=1999999999&sig=i`,
+              viewability: `https://ads.example/v1/view?rid=${body.requestId}&exp=1999999999&sig=v`,
+              click: `https://ads.example/v1/click?rid=${body.requestId}&exp=1999999999&sig=c`,
+            },
+          },
+        }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, view_anchor_sig: 'vsig_cc_1' }));
+    });
+  });
+
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  try {
+    const port = (srv.address() as { port: number }).port;
+    const client = new AdsosClient({ endpoint: `http://127.0.0.1:${port}` });
+    const ch = await client.requestAttestationChallenge({ platform: 'android', publisherId: 'p1', appId: 'com.demo.cc' });
+    assert.equal(ch.nonceId, 'n_cc_1');
+    const ver = await client.verifyAttestation({ platform: 'android', publisherId: 'p1', appId: 'com.demo.cc', nonceId: ch.nonceId, token: 'dummy_cc_attest' });
+    assert.equal(ver.attestation.token, 'dummy_cc_attest');
+
+    const banner = new AdsosBannerView(client);
+    await banner.load({ siteId: 's_nf', zoneId: 'z_nf', device: { attestation: ver.attestation }, consent: { region: 'NONE' } });
+    // native_feed MUST hold impression until >=1px visible!
+    await banner.confirmRendered();
+    assert.equal(seen.some((s) => s.url === '/v1/events/batch' && (s.body.events as any[])[0].event_type === 'impression'), false);
+    // Offscreen tick still holds impression
+    await banner.onTickVisibility(500, 0, 300, 250, 400, 800, 1000);
+    assert.equal(seen.some((s) => s.url === '/v1/events/batch' && (s.body.events as any[])[0].event_type === 'impression'), false);
+    // >=1px visible tick emits impression + Phase-1 anchor
+    await banner.onTickVisibility(0, 0, 300, 250, 400, 800, 2000);
+    assert.equal(seen.some((s) => s.url === '/v1/events/batch' && (s.body.events as any[])[0].event_type === 'impression'), true);
+    // >=1000ms tick emits Phase-2 viewability carrying view_anchor_sig
+    const fired = await banner.onTickVisibility(0, 0, 300, 250, 400, 800, 3200);
+    assert.equal(fired, true);
+    const viewEv = seen.find((s) => s.url === '/v1/events/batch' && (s.body.events as any[])[0].event_type === 'viewability' && (s.body.events as any[])[0].continuous_visible_ms >= 1000);
+    assert.ok(viewEv && (viewEv.body.events as any[])[0].view_anchor_sig === 'vsig_cc_1');
+
+    const target = await banner.handleClick();
+    assert.ok(target && target.includes('cid=clk_cc_3a'));
+    const clkEv = seen.find((s) => s.url === '/v1/events/batch' && (s.body.events as any[])[0].event_type === 'click');
+    assert.equal((clkEv!.body.events as any[])[0].event_id, 'clk_cc_3a');
+  } finally {
+    srv.close();
+  }
+});
+
 test('Cocos Creator AdsosBannerView stops TOUCH_END propagation on WhyThisAd, DoNotSell, ReportMute, and CloseAd', async () => {
   const prevCc = (globalThis as any).cc;
   const createdNodes: Record<string, any> = {};

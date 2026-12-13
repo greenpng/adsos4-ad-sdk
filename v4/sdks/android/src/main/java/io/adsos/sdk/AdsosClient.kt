@@ -132,9 +132,33 @@ class AdsosClient(
         val clickUrl: String,
         val landingUrl: String,
         val deepLinkUrl: String?,
+        val clickId: String? = null,
+        val resolvedLandingUrl: String? = null,
+        val resolvedDeepLinkUrl: String? = null,
+        val clickRedirectUrl: String? = null,
+        val clickNavigationMode: String? = null,
+        val viewAnchorToken: String? = null,
         val compliance: ComplianceDecision? = null,
         val passback: Boolean = false,
         val passbackHtml: String? = null,
+    )
+
+    data class DualTrackClickResolution(
+        val mode: String, // "redirect" | "direct_async"
+        val url: String,
+        val shouldPostAsyncClick: Boolean,
+        val clickId: String = "",
+    )
+
+    data class ViewAnchorState(
+        val viewAnchorSig: String = "",
+        val firstViewableAt: String = "",
+    )
+
+    data class BatchTrackResult(
+        val status: Int,
+        val viewAnchorSig: String = "",
+        val firstViewableAt: String = "",
     )
 
     sealed class AdResult {
@@ -251,6 +275,7 @@ class AdsosClient(
         val trk = d.getJSONObject("trackers")
         val compObj = d.optJSONObject("compliance")
         val compliance = compObj?.let { parseCompliance(it) }
+        val seed = d.optString("viewAnchorToken").ifEmpty { d.optString("view_anchor_token") }.takeIf { it.isNotEmpty() }
         return AdResult.Filled(
             Decision(
                 requestId = d.optString("requestId", requestId),
@@ -271,6 +296,12 @@ class AdsosClient(
                 clickUrl = absolute(trk.getString("click")),
                 landingUrl = d.optString("landingUrl"),
                 deepLinkUrl = d.optString("deepLinkUrl").takeIf { it.isNotEmpty() },
+                clickId = d.optString("clickId").ifEmpty { d.optString("click_id") }.takeIf { it.isNotEmpty() },
+                resolvedLandingUrl = d.optString("resolvedLandingUrl").ifEmpty { d.optString("resolved_landing_url") }.takeIf { it.isNotEmpty() },
+                resolvedDeepLinkUrl = d.optString("resolvedDeepLinkUrl").ifEmpty { d.optString("resolved_deep_link_url") }.takeIf { it.isNotEmpty() },
+                clickRedirectUrl = d.optString("clickRedirectUrl").ifEmpty { d.optString("click_redirect_url") }.takeIf { it.isNotEmpty() }?.let { absolute(it) },
+                clickNavigationMode = d.optString("clickNavigationMode").ifEmpty { d.optString("click_navigation_mode") }.takeIf { it.isNotEmpty() },
+                viewAnchorToken = seed,
                 compliance = compliance,
             ),
         )
@@ -345,7 +376,7 @@ class AdsosClient(
         )
     }
 
-    fun postEventsBatch(events: List<JSONObject>, overrideBrandId: String? = null): Int {
+    fun postEventsBatchWithResult(events: List<JSONObject>, overrideBrandId: String? = null): BatchTrackResult {
         val payload = JSONObject().apply { put("events", JSONArray(events)) }
         val conn = URL("$base/v1/events/batch").openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
@@ -359,14 +390,30 @@ class AdsosClient(
         }
         conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
         val code = conn.responseCode
+        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+            ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
         conn.disconnect()
-        return code
+        var sig = ""
+        var firstAt = ""
+        runCatching {
+            val root = JSONObject(text)
+            val first = root.optJSONArray("results")?.optJSONObject(0)
+            sig = first?.optString("view_anchor_sig", "") ?: root.optString("view_anchor_sig", "")
+            firstAt = first?.optString("first_viewable_at", "") ?: root.optString("first_viewable_at", "")
+        }
+        return BatchTrackResult(status = code, viewAnchorSig = sig, firstViewableAt = firstAt)
     }
 
-    fun trackImpression(decision: Decision, rendered: Boolean = true): Int {
-        if (decision.passback) return 204
+    fun postEventsBatch(events: List<JSONObject>, overrideBrandId: String? = null): Int =
+        postEventsBatchWithResult(events, overrideBrandId).status
+
+    fun trackImpression(decision: Decision, rendered: Boolean = true): Int =
+        trackImpressionWithAnchor(decision, rendered).status
+
+    fun trackImpressionWithAnchor(decision: Decision, rendered: Boolean = true): BatchTrackResult {
+        if (decision.passback) return BatchTrackResult(204)
         val proof = parseProof(decision.impressionUrl)
-        return postEventsBatch(
+        return postEventsBatchWithResult(
             listOf(
                 JSONObject().apply {
                     put("request_id", proof.rid)
@@ -384,10 +431,24 @@ class AdsosClient(
         visibleRatioBps: Int,
         continuousVisibleMs: Long,
         pageVisible: Boolean = true,
-    ): Int {
-        if (decision.passback) return 204
+        viewAnchorSig: String? = null,
+        firstViewableAt: String? = null,
+    ): Int = trackViewabilityWithAnchor(
+        decision, visibleRatioBps, continuousVisibleMs, pageVisible, viewAnchorSig, firstViewableAt
+    ).status
+
+    fun trackViewabilityWithAnchor(
+        decision: Decision,
+        visibleRatioBps: Int,
+        continuousVisibleMs: Long,
+        pageVisible: Boolean = true,
+        viewAnchorSig: String? = null,
+        firstViewableAt: String? = null,
+    ): BatchTrackResult {
+        if (decision.passback) return BatchTrackResult(204)
         val proof = parseProof(decision.viewabilityUrl)
-        return postEventsBatch(
+        val anchorSig = viewAnchorSig?.takeIf { it.isNotEmpty() } ?: decision.viewAnchorToken.orEmpty()
+        return postEventsBatchWithResult(
             listOf(
                 JSONObject().apply {
                     put("request_id", proof.rid)
@@ -398,6 +459,8 @@ class AdsosClient(
                     put("continuous_visible_ms", continuousVisibleMs)
                     put("page_visible", pageVisible)
                     put("occluded", false)
+                    if (anchorSig.isNotEmpty()) put("view_anchor_sig", anchorSig)
+                    if (!firstViewableAt.isNullOrEmpty()) put("first_viewable_at", firstViewableAt)
                 },
             ),
         )
@@ -415,6 +478,7 @@ class AdsosClient(
             listOf(
                 JSONObject().apply {
                     put("request_id", proof.rid)
+                    if (!decision.clickId.isNullOrEmpty()) put("event_id", decision.clickId)
                     put("event_type", "click")
                     put("exp", proof.exp)
                     put("sig", proof.sig)
@@ -535,13 +599,61 @@ class AdsosClient(
         return code
     }
 
+    private fun injectClickIdQuery(rawUrl: String, clickId: String?): String {
+        val cid = clickId?.trim().orEmpty()
+        if (rawUrl.isBlank() || cid.isEmpty()) return rawUrl
+        if (rawUrl.contains("cid=")) return rawUrl
+        val sep = if (rawUrl.contains("?")) "&" else "?"
+        return "$rawUrl${sep}cid=${Uri.encode(cid)}"
+    }
+
+    fun resolveDualTrackClick(decision: Decision): DualTrackClickResolution? {
+        val mode = decision.clickNavigationMode?.trim()?.lowercase().orEmpty()
+        val cid = decision.clickId.orEmpty()
+        val deepLink = (decision.resolvedDeepLinkUrl ?: decision.deepLinkUrl)?.trim().orEmpty()
+        val landing = (decision.resolvedLandingUrl ?: decision.landingUrl).trim()
+        val redirectUrl = decision.clickRedirectUrl?.trim().orEmpty()
+        val isHttpLanding = landing.startsWith("https://") || landing.startsWith("http://")
+
+        if (mode == "redirect" || (mode.isEmpty() && deepLink.isEmpty() && redirectUrl.isNotEmpty() && isHttpLanding)) {
+            if (redirectUrl.startsWith("https://") || redirectUrl.startsWith("http://")) {
+                return DualTrackClickResolution(mode = "redirect", url = redirectUrl, shouldPostAsyncClick = false, clickId = cid)
+            }
+        }
+        val safeTarget = resolveSafeLanding(decision) ?: return null
+        return DualTrackClickResolution(
+            mode = "direct_async",
+            url = injectClickIdQuery(safeTarget, cid),
+            shouldPostAsyncClick = true,
+            clickId = cid,
+        )
+    }
+
     fun resolveSafeLanding(decision: Decision): String? {
-        val target = decision.deepLinkUrl ?: decision.landingUrl
+        val target = decision.resolvedDeepLinkUrl ?: decision.deepLinkUrl ?: decision.resolvedLandingUrl ?: decision.landingUrl
         val low = target.trim().lowercase()
         if (low.startsWith("javascript:") || low.startsWith("data:") || low.startsWith("vbscript:") || low.startsWith("//")) {
-            return decision.landingUrl.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+            val fb = decision.resolvedLandingUrl ?: decision.landingUrl
+            return fb.takeIf { it.startsWith("https://") || it.startsWith("http://") }
         }
         return target.takeIf { it.isNotBlank() }
+    }
+
+    fun attestAndBuildDeviceAttestation(
+        publisherId: String,
+        appId: String,
+        tokenProvider: (nonceId: String) -> String,
+        deviceVerdicts: List<String> = listOf("MEETS_DEVICE_INTEGRITY"),
+    ): DeviceAttestation {
+        val nonceId = requestAttestationChallenge(publisherId, appId, "android")
+        val proof = tokenProvider(nonceId)
+        verifyPlayIntegrity(publisherId, appId, nonceId, proof, deviceVerdicts)
+        return DeviceAttestation(
+            kind = "play_integrity",
+            token = proof,
+            timestamp = System.currentTimeMillis() / 1000L,
+            appId = appId,
+        )
     }
 
     fun requestAttestationChallenge(publisherId: String, appId: String, platform: String = "android"): String {

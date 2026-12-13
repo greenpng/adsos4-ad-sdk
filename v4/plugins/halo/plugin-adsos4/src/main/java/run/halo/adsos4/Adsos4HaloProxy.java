@@ -1,6 +1,9 @@
 /* AdsOS 4.0 Halo 2.x Proxy & /ads.txt Handler (MIT License) */
 package run.halo.adsos4;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -8,6 +11,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
@@ -65,6 +70,46 @@ public class Adsos4HaloProxy {
       Map.entry("/v1/public/cmp/receipt", "application/json"));
   private static final Set<String> ALLOWED_PATHS = ALLOWED_CONTENT_TYPES.keySet();
 
+  private static final ObjectMapper JSON = new ObjectMapper();
+  private static volatile JsonNode cachedBundledConfig;
+
+  public static JsonNode loadBundledConfig() {
+    if (cachedBundledConfig != null) {
+      return cachedBundledConfig;
+    }
+    try {
+      Path localCfg = Path.of("adsos4-config.json");
+      if (Files.isRegularFile(localCfg)) {
+        cachedBundledConfig = JSON.readTree(Files.readString(localCfg, StandardCharsets.UTF_8));
+        return cachedBundledConfig;
+      }
+      try (InputStream is = Adsos4HaloProxy.class.getClassLoader().getResourceAsStream("adsos4-config.json")) {
+        if (is != null) {
+          cachedBundledConfig = JSON.readTree(is);
+          return cachedBundledConfig;
+        }
+      }
+    } catch (Exception ignored) {
+      // Optional bundled adsos4-config.json; fall back to Halo ReactiveSettingFetcher.
+    }
+    return JSON.createObjectNode();
+  }
+
+  public static String resolveWithBundle(JsonNode basic, String settingKey, String... bundleKeys) {
+    String val = basic != null ? basic.path(settingKey).asText("").trim() : "";
+    if (!val.isEmpty()) {
+      return val;
+    }
+    JsonNode bundled = loadBundledConfig();
+    for (String key : bundleKeys) {
+      String b = bundled.path(key).asText("").trim();
+      if (!b.isEmpty()) {
+        return b;
+      }
+    }
+    return "";
+  }
+
   private final ReactiveSettingFetcher settingFetcher;
 
   @Autowired
@@ -92,7 +137,7 @@ public class Adsos4HaloProxy {
     return settingFetcher.get("basic")
         .flatMap(basic -> {
           boolean antiAdblock = basic.path("antiAdblockProxy").asBoolean(true);
-          String displayOrigin = basic.path("displayOrigin").asText("").replaceAll("/+$", "");
+          String displayOrigin = resolveWithBundle(basic, "displayOrigin", "display_origin", "sdk_origin").replaceAll("/+$", "");
           if (!antiAdblock) {
             return Mono.just(ResponseEntity.status(403)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -106,9 +151,9 @@ public class Adsos4HaloProxy {
           if ("OPTIONS".equalsIgnoreCase(method)) {
             return Mono.just(ResponseEntity.noContent().build());
           }
-          String brandId = basic.path("brandId").asText("");
-          String proxySecret = basic.path("proxySecret").asText("");
-          String siteId = basic.path("siteId").asText("");
+          String brandId = resolveWithBundle(basic, "brandId", "brand_id");
+          String proxySecret = resolveWithBundle(basic, "proxySecret", "proxy_secret");
+          String siteId = resolveWithBundle(basic, "siteId", "site_id");
           return Mono.fromCallable(() -> {
             HttpResponse<String> resp = forwardSigned(
                 displayOrigin,
@@ -186,10 +231,10 @@ public class Adsos4HaloProxy {
   public Mono<ResponseEntity<String>> adsTxt() {
     return settingFetcher.get("basic")
         .flatMap(basic -> Mono.fromCallable(() -> syncAdsTxt(
-                basic.path("publisherApiOrigin").asText(""),
-                basic.path("displayOrigin").asText(""),
-                basic.path("brandId").asText(""),
-                basic.path("siteId").asText("")))
+                resolveWithBundle(basic, "publisherApiOrigin", "publisher_api_origin"),
+                resolveWithBundle(basic, "displayOrigin", "display_origin", "sdk_origin"),
+                resolveWithBundle(basic, "brandId", "brand_id"),
+                resolveWithBundle(basic, "siteId", "site_id")))
             .subscribeOn(Schedulers.boundedElastic()))
         .map(txt -> ResponseEntity.ok().contentType(MediaType.TEXT_PLAIN).body(txt))
         .onErrorReturn(ResponseEntity.ok().contentType(MediaType.TEXT_PLAIN).body(""));
@@ -293,15 +338,25 @@ public class Adsos4HaloProxy {
         .sslContext(SSLContext.getDefault())
         .connectTimeout(Duration.ofSeconds(5))
         .build();
-    String target = base.replaceAll("/+$", "") + "/v1/sites/" + URLEncoder.encode(siteId, StandardCharsets.UTF_8) + "/ads-txt";
-    HttpRequest.Builder req = HttpRequest.newBuilder()
-        .uri(URI.create(target))
-        .timeout(Duration.ofSeconds(5))
-        .header("Accept", "text/plain");
-    if (brandId != null && !brandId.trim().isEmpty()) {
-      req.header("X-AdsOS-Brand-ID", brandId.trim());
+    String cleanBase = base.replaceAll("/+$", "");
+    String encodedSite = URLEncoder.encode(siteId, StandardCharsets.UTF_8);
+    String[] targets = new String[] {
+        cleanBase + "/v1/public/ads.txt?site_id=" + encodedSite,
+        cleanBase + "/v1/sites/" + encodedSite + "/ads-txt"
+    };
+    for (String target : targets) {
+      HttpRequest.Builder req = HttpRequest.newBuilder()
+          .uri(URI.create(target))
+          .timeout(Duration.ofSeconds(5))
+          .header("Accept", "text/plain");
+      if (brandId != null && !brandId.trim().isEmpty()) {
+        req.header("X-AdsOS-Brand-ID", brandId.trim());
+      }
+      HttpResponse<String> resp = client.send(req.GET().build(), HttpResponse.BodyHandlers.ofString());
+      if (resp.statusCode() == 200 && resp.body() != null && !resp.body().trim().isEmpty()) {
+        return resp.body();
+      }
     }
-    HttpResponse<String> resp = client.send(req.GET().build(), HttpResponse.BodyHandlers.ofString());
-    return resp.statusCode() == 200 ? resp.body() : "";
+    return "";
   }
 }

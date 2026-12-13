@@ -52,18 +52,43 @@ class Adsos4Proxy extends AbstractController
     public static function getSettings(): array
     {
         $opts = \XF::options();
+        $bundled = self::bundledConfig();
         $configuredKey = (string) ($opts->adsos4_proxy_secret ?? '');
-        $signingKey = $configuredKey !== '' ? $configuredKey : (string) (self::bundledConfig()['proxy_secret'] ?? '');
+        $signingKey = $configuredKey !== '' ? $configuredKey : (string) ($bundled['proxy_secret'] ?? '');
+        $brandId = (string) ($opts->adsos4_brand_id ?? '');
+        if ($brandId === '' && isset($bundled['brand_id'])) {
+            $brandId = (string) $bundled['brand_id'];
+        }
+        $siteId = (string) ($opts->adsos4_site_id ?? '');
+        if ($siteId === '' && isset($bundled['site_id'])) {
+            $siteId = (string) $bundled['site_id'];
+        }
+        $defaultZone = (string) ($opts->adsos4_default_zone_id ?? ($opts->adsos4_zone_id ?? ''));
+        if ($defaultZone === '') {
+            $defaultZone = (string) ($bundled['default_zone_id'] ?? ($bundled['zone_id'] ?? ''));
+        }
+        $displayOrigin = rtrim((string) ($opts->adsos4_display_origin ?? ''), '/');
+        if ($displayOrigin === '') {
+            $displayOrigin = rtrim((string) ($bundled['display_origin'] ?? ($bundled['sdk_origin'] ?? '')), '/');
+        }
+        $pubApiOrigin = rtrim((string) ($opts->adsos4_publisher_api_origin ?? ''), '/');
+        if ($pubApiOrigin === '') {
+            $pubApiOrigin = rtrim((string) ($bundled['publisher_api_origin'] ?? ''), '/');
+        }
+        $locale = (string) ($opts->adsos4_locale ?? 'auto');
+        if (($locale === '' || $locale === 'auto') && !empty($bundled['locale'])) {
+            $locale = (string) $bundled['locale'];
+        }
         return [
-            'brand_id'             => (string) ($opts->adsos4_brand_id ?? ''),
+            'brand_id'             => $brandId,
             'proxy_secret'         => $signingKey,
-            'site_id'              => (string) ($opts->adsos4_site_id ?? ''),
-            'default_zone_id'      => (string) ($opts->adsos4_default_zone_id ?? ($opts->adsos4_zone_id ?? '')),
-            'display_origin'       => rtrim((string) ($opts->adsos4_display_origin ?? ''), '/'),
-            'publisher_api_origin' => rtrim((string) ($opts->adsos4_publisher_api_origin ?? ''), '/'),
-            'locale'               => (string) ($opts->adsos4_locale ?? 'auto'),
+            'site_id'              => $siteId,
+            'default_zone_id'      => $defaultZone,
+            'display_origin'       => $displayOrigin,
+            'publisher_api_origin' => $pubApiOrigin,
+            'locale'               => $locale,
             'cmp_enabled'          => (bool) ($opts->adsos4_cmp_enabled ?? true),
-            'cmp_mode'             => (string) ($opts->adsos4_cmp_mode ?? 'auto'),
+            'cmp_mode'             => (string) ($opts->adsos4_cmp_mode ?? ($bundled['cmp_mode'] ?? 'auto')),
             'format'               => (string) ($opts->adsos4_format ?? 'banner'),
             'anti_adblock_proxy'   => (bool) ($opts->adsos4_anti_adblock_proxy ?? true),
         ];
@@ -163,11 +188,25 @@ class Adsos4Proxy extends AbstractController
         if ($cfg['brand_id'] !== '') {
             $headers['X-AdsOS-Brand-ID'] = $cfg['brand_id'];
         }
-        $resp = \XF::app()->http()->client()->get($pubApi . '/v1/sites/' . rawurlencode($cfg['site_id']) . '/ads-txt', [
-            'verify' => true,
-            'timeout' => 5.0,
-            'headers' => $headers,
-        ]);
-        return $this->message((string) $resp->getBody());
+        $candidates = [
+            $pubApi . '/v1/public/ads.txt?site_id=' . rawurlencode($cfg['site_id']),
+            $pubApi . '/v1/sites/' . rawurlencode($cfg['site_id']) . '/ads-txt',
+        ];
+        foreach ($candidates as $url) {
+            try {
+                $resp = \XF::app()->http()->client()->get($url, [
+                    'verify' => true,
+                    'timeout' => 5.0,
+                    'headers' => $headers,
+                ]);
+                $body = (string) $resp->getBody();
+                if ($resp->getStatusCode() === 200 && trim($body) !== '') {
+                    return $this->message($body);
+                }
+            } catch (\Throwable $e) {
+                continue;
+            }
+        }
+        return $this->message('');
     }
 }

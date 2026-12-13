@@ -36,13 +36,17 @@ class AdsosBannerView @JvmOverloads constructor(
     private var activeDecision: AdsosClient.Decision? = null
     private var activeInput: AdsosClient.AdInput? = null
     private var foreground = true
+    private var assetLoaded = false
     private var rendered = false
     private var renderFailed = false
     private var passbackActive = false
     private var anchored = false
+    private var viewAnchorSig: String = ""
+    private var firstViewableAt: String = ""
     private var continuousVisibleMs = 0L
     private var renderedAtMs = 0L
     private var lastTickAtMs = 0L
+    var requireViewportPixelForImpression: Boolean = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private var webView: WebView? = null
     private var locale: String = "en"
@@ -55,30 +59,54 @@ class AdsosBannerView @JvmOverloads constructor(
     var onPassback: ((String) -> Unit)? = null
     var onClose: (() -> Unit)? = null
 
+    private fun requiresPixelGate(decision: AdsosClient.Decision): Boolean =
+        requireViewportPixelForImpression || decision.format.equals("native_feed", ignoreCase = true)
+
+    fun hasAtLeastOneVisiblePixel(): Boolean = computeVisibleRatioBps() > 0
+
     private val viewabilityPoller = object : Runnable {
         override fun run() {
             val d = activeDecision ?: return
             val c = client ?: return
-            if (!rendered || renderFailed || passbackActive) return
+            if (!assetLoaded || renderFailed || passbackActive) return
 
             val ratioBps = computeVisibleRatioBps()
+            if (!rendered) {
+                if (foreground && isShown && hasWindowFocus() && ratioBps > 0) {
+                    emitGatedImpression(c, d)
+                } else {
+                    mainHandler.postDelayed(this, 100L)
+                    return
+                }
+            }
+
             val minBps = if (d.width * d.height >= 242_500) 3000 else 5000
+            val minVisibleMs = if (d.kind.equals("video", ignoreCase = true) || !d.videoUrl.isNullOrEmpty()) 2050L else 1050L
             val visibleNow = foreground && isShown && hasWindowFocus() && ratioBps >= minBps
             val nowMs = System.currentTimeMillis()
             if (visibleNow) {
                 if (!anchored) {
                     anchored = true
                     lastTickAtMs = nowMs
+                    val sig = viewAnchorSig.ifEmpty { d.viewAnchorToken.orEmpty() }
                     ioExecutor.execute {
-                        runCatching { c.trackViewability(d, ratioBps, 0L, true) }
+                        runCatching {
+                            val res = c.trackViewabilityWithAnchor(d, ratioBps, 0L, true, sig, firstViewableAt)
+                            if (res.viewAnchorSig.isNotEmpty()) {
+                                viewAnchorSig = res.viewAnchorSig
+                                firstViewableAt = res.firstViewableAt
+                            }
+                        }
                     }
                 } else {
                     continuousVisibleMs += max(0L, nowMs - lastTickAtMs)
                     lastTickAtMs = nowMs
-                    if (continuousVisibleMs >= 1050L) {
+                    if (continuousVisibleMs >= minVisibleMs) {
                         val elapsed = continuousVisibleMs
+                        val sig = viewAnchorSig.ifEmpty { d.viewAnchorToken.orEmpty() }
+                        val firstAt = firstViewableAt
                         ioExecutor.execute {
-                            runCatching { c.trackViewability(d, ratioBps, elapsed, true) }
+                            runCatching { c.trackViewabilityWithAnchor(d, ratioBps, elapsed, true, sig, firstAt) }
                         }
                         return
                     }
@@ -91,6 +119,21 @@ class AdsosBannerView @JvmOverloads constructor(
         }
     }
 
+    private fun emitGatedImpression(c: AdsosClient, d: AdsosClient.Decision) {
+        if (rendered || renderFailed || passbackActive) return
+        rendered = true
+        renderedAtMs = System.currentTimeMillis()
+        ioExecutor.execute {
+            runCatching {
+                val res = c.trackImpressionWithAnchor(d, rendered = true)
+                if (res.viewAnchorSig.isNotEmpty()) {
+                    viewAnchorSig = res.viewAnchorSig
+                    firstViewableAt = res.firstViewableAt
+                }
+            }
+        }
+    }
+
     fun configure(endpoint: String, brandId: String = "", locale: String = "en") {
         client = AdsosClient(endpoint, brandId = brandId)
         this.locale = locale
@@ -99,10 +142,13 @@ class AdsosBannerView @JvmOverloads constructor(
     fun load(input: AdsosClient.AdInput, onNoFill: (() -> Unit)? = null, onError: ((Throwable) -> Unit)? = null) {
         val c = client ?: return
         activeInput = input
+        assetLoaded = false
         rendered = false
         renderFailed = false
         passbackActive = false
         anchored = false
+        viewAnchorSig = ""
+        firstViewableAt = ""
         continuousVisibleMs = 0L
         renderedAtMs = 0L
         mainHandler.removeCallbacks(viewabilityPoller)
@@ -156,10 +202,13 @@ class AdsosBannerView @JvmOverloads constructor(
         val elapsed = if (renderedAtMs > 0L) max(0L, System.currentTimeMillis() - renderedAtMs) else 0L
         val ratio = computeVisibleRatioBps()
         val pageVis = foreground
-        ioExecutor.execute {
-            runCatching { c.trackClick(decision, elapsed, ratio, pageVis) }
+        val clickPlan = c.resolveDualTrackClick(decision) ?: return
+        if (clickPlan.shouldPostAsyncClick) {
+            ioExecutor.execute {
+                runCatching { c.trackClick(decision, elapsed, ratio, pageVis) }
+            }
         }
-        val safeUrl = c.resolveSafeLanding(decision) ?: return
+        val safeUrl = clickPlan.url
         if (onOpenLanding != null) {
             onOpenLanding?.invoke(safeUrl)
         } else {
@@ -173,6 +222,7 @@ class AdsosBannerView @JvmOverloads constructor(
 
     private fun renderIntoWebView(decision: AdsosClient.Decision) {
         removeAllViews()
+        viewAnchorSig = decision.viewAnchorToken.orEmpty()
         val wv = WebView(context).apply {
             settings.javaScriptEnabled = false
             settings.allowFileAccess = false
@@ -180,11 +230,11 @@ class AdsosBannerView @JvmOverloads constructor(
             setOnClickListener { handleCreativeTap(decision) }
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
-                    if (renderFailed || rendered || passbackActive || activeDecision != decision) return
-                    rendered = true
-                    renderedAtMs = System.currentTimeMillis()
-                    ioExecutor.execute {
-                        runCatching { client?.trackImpression(decision, rendered = true) }
+                    if (renderFailed || assetLoaded || passbackActive || activeDecision != decision) return
+                    assetLoaded = true
+                    val c = client
+                    if (c != null && (!requiresPixelGate(decision) || hasAtLeastOneVisiblePixel())) {
+                        emitGatedImpression(c, decision)
                     }
                     mainHandler.post(viewabilityPoller)
                 }

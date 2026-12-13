@@ -142,6 +142,12 @@ public final class AdsosClient {
         public let trackers: Trackers
         public let landingUrl: String?
         public let deepLinkUrl: String?
+        public let clickId: String?
+        public let resolvedLandingUrl: String?
+        public let resolvedDeepLinkUrl: String?
+        public let clickRedirectUrl: String?
+        public let clickNavigationMode: String?
+        public let viewAnchorToken: String?
         public let compliance: ComplianceDecision?
 
         public struct Trackers: Codable {
@@ -161,6 +167,9 @@ public final class AdsosClient {
                     kind: String? = nil, html: String? = nil, imageUrl: String? = nil,
                     videoUrl: String? = nil, bundleUrl: String? = nil, trackers: Trackers,
                     landingUrl: String? = nil, deepLinkUrl: String? = nil,
+                    clickId: String? = nil, resolvedLandingUrl: String? = nil,
+                    resolvedDeepLinkUrl: String? = nil, clickRedirectUrl: String? = nil,
+                    clickNavigationMode: String? = nil, viewAnchorToken: String? = nil,
                     compliance: ComplianceDecision? = nil) {
             self.requestId = requestId
             self.auctionId = auctionId
@@ -176,8 +185,27 @@ public final class AdsosClient {
             self.trackers = trackers
             self.landingUrl = landingUrl
             self.deepLinkUrl = deepLinkUrl
+            self.clickId = clickId
+            self.resolvedLandingUrl = resolvedLandingUrl
+            self.resolvedDeepLinkUrl = resolvedDeepLinkUrl
+            self.clickRedirectUrl = clickRedirectUrl
+            self.clickNavigationMode = clickNavigationMode
+            self.viewAnchorToken = viewAnchorToken
             self.compliance = compliance
         }
+    }
+
+    public struct DualTrackClickResolution {
+        public let mode: String
+        public let url: URL
+        public let shouldPostAsyncClick: Bool
+        public let clickId: String
+    }
+
+    public struct BatchTrackResult {
+        public let status: Int
+        public let viewAnchorSig: String
+        public let firstViewableAt: String
     }
 
     public enum AdResult {
@@ -274,7 +302,7 @@ public final class AdsosClient {
         return .filled(decision)
     }
 
-    public func postEventsBatch(_ events: [[String: Any]]) async throws -> Int {
+    public func postEventsBatchWithResult(_ events: [[String: Any]]) async throws -> BatchTrackResult {
         var req = URLRequest(url: endpoint.appendingPathComponent("/v1/events/batch"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -283,8 +311,24 @@ public final class AdsosClient {
             req.setValue(effectiveBrand, forHTTPHeaderField: "X-AdsOS-Brand-ID")
         }
         req.httpBody = try JSONSerialization.data(withJSONObject: ["events": events])
-        let (_, response) = try await session.data(for: req)
-        return (response as? HTTPURLResponse)?.statusCode ?? 0
+        let (data, response) = try await session.data(for: req)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        var anchorSig = ""
+        var firstAt = ""
+        if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            if let results = obj["results"] as? [[String: Any]], let first = results.first {
+                anchorSig = (first["view_anchor_sig"] as? String) ?? ""
+                firstAt = (first["first_viewable_at"] as? String) ?? ""
+            } else {
+                anchorSig = (obj["view_anchor_sig"] as? String) ?? ""
+                firstAt = (obj["first_viewable_at"] as? String) ?? ""
+            }
+        }
+        return BatchTrackResult(status: status, viewAnchorSig: anchorSig, firstViewableAt: firstAt)
+    }
+
+    public func postEventsBatch(_ events: [[String: Any]]) async throws -> Int {
+        return try await postEventsBatchWithResult(events).status
     }
 
     public func vastURL(siteId: String, zoneId: String, placement: String = "in_stream") -> URL? {
@@ -310,9 +354,9 @@ public final class AdsosClient {
         return (lookup["rid"] ?? "", lookup["exp"] ?? "", lookup["sig"] ?? "")
     }
 
-    public func trackImpression(_ decision: Decision, rendered: Bool = true) async throws -> Int {
+    public func trackImpressionWithAnchor(_ decision: Decision, rendered: Bool = true) async throws -> BatchTrackResult {
         let proof = parseProof(decision.trackers.impression)
-        return try await postEventsBatch([[
+        return try await postEventsBatchWithResult([[
             "request_id": proof.rid,
             "event_type": "impression",
             "exp": proof.exp,
@@ -321,9 +365,21 @@ public final class AdsosClient {
         ]])
     }
 
-    public func trackViewability(_ decision: Decision, visibleRatioBps: Int, continuousVisibleMs: Int, pageVisible: Bool? = nil) async throws -> Int {
+    public func trackImpression(_ decision: Decision, rendered: Bool = true) async throws -> Int {
+        return try await trackImpressionWithAnchor(decision, rendered: rendered).status
+    }
+
+    public func trackViewabilityWithAnchor(
+        _ decision: Decision,
+        visibleRatioBps: Int,
+        continuousVisibleMs: Int,
+        pageVisible: Bool? = nil,
+        viewAnchorSig: String? = nil,
+        firstViewableAt: String? = nil
+    ) async throws -> BatchTrackResult {
         let proof = parseProof(decision.trackers.viewability)
-        return try await postEventsBatch([[
+        let effectiveAnchor = (viewAnchorSig?.isEmpty == false ? viewAnchorSig : decision.viewAnchorToken) ?? ""
+        var ev: [String: Any] = [
             "request_id": proof.rid,
             "event_type": "viewability",
             "exp": proof.exp,
@@ -332,12 +388,33 @@ public final class AdsosClient {
             "continuous_visible_ms": continuousVisibleMs,
             "page_visible": pageVisible ?? isForeground,
             "occluded": false,
-        ]])
+        ]
+        if !effectiveAnchor.isEmpty { ev["view_anchor_sig"] = effectiveAnchor }
+        if let firstAt = firstViewableAt, !firstAt.isEmpty { ev["first_viewable_at"] = firstAt }
+        return try await postEventsBatchWithResult([ev])
+    }
+
+    public func trackViewability(
+        _ decision: Decision,
+        visibleRatioBps: Int,
+        continuousVisibleMs: Int,
+        pageVisible: Bool? = nil,
+        viewAnchorSig: String? = nil,
+        firstViewableAt: String? = nil
+    ) async throws -> Int {
+        return try await trackViewabilityWithAnchor(
+            decision,
+            visibleRatioBps: visibleRatioBps,
+            continuousVisibleMs: continuousVisibleMs,
+            pageVisible: pageVisible,
+            viewAnchorSig: viewAnchorSig,
+            firstViewableAt: firstViewableAt
+        ).status
     }
 
     public func trackClick(_ decision: Decision, timeToClickMs: Int64 = 0, visibleRatioBps: Int = 10000, pageVisible: Bool? = nil) async throws -> Int {
         let proof = parseProof(decision.trackers.click)
-        return try await postEventsBatch([[
+        var ev: [String: Any] = [
             "request_id": proof.rid,
             "event_type": "click",
             "exp": proof.exp,
@@ -345,7 +422,9 @@ public final class AdsosClient {
             "time_to_click_ms": timeToClickMs,
             "visible_ratio_bps": visibleRatioBps,
             "page_visible": pageVisible ?? isForeground,
-        ]])
+        ]
+        if let cid = decision.clickId, !cid.isEmpty { ev["event_id"] = cid }
+        return try await postEventsBatch([ev])
     }
 
     public func reportAdFeedback(
@@ -447,16 +526,64 @@ public final class AdsosClient {
         return (response as? HTTPURLResponse)?.statusCode ?? 0
     }
 
+    private func injectClickId(_ url: URL, clickId: String?) -> URL {
+        guard let cid = clickId, !cid.isEmpty, var comp = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url
+        }
+        var items = comp.queryItems ?? []
+        if !items.contains(where: { $0.name == "cid" }) {
+            items.append(URLQueryItem(name: "cid", value: cid))
+            comp.queryItems = items
+        }
+        return comp.url ?? url
+    }
+
+    public func resolveDualTrackClick(_ decision: Decision) -> DualTrackClickResolution? {
+        let mode = (decision.clickNavigationMode ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let cid = decision.clickId ?? ""
+        let deepLink = (decision.resolvedDeepLinkUrl ?? decision.deepLinkUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let landing = (decision.resolvedLandingUrl ?? decision.landingUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let redirectRaw = (decision.clickRedirectUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let isHttpLanding = landing.hasPrefix("https://") || landing.hasPrefix("http://")
+
+        if mode == "redirect" || (mode.isEmpty && deepLink.isEmpty && !redirectRaw.isEmpty && isHttpLanding) {
+            if let redirURL = URL(string: redirectRaw), redirURL.scheme == "https" || redirURL.scheme == "http" {
+                return DualTrackClickResolution(mode: "redirect", url: redirURL, shouldPostAsyncClick: false, clickId: cid)
+            }
+        }
+        guard let safeURL = resolveSafeLanding(decision) else { return nil }
+        return DualTrackClickResolution(
+            mode: "direct_async",
+            url: injectClickId(safeURL, clickId: cid),
+            shouldPostAsyncClick: true,
+            clickId: cid
+        )
+    }
+
     public func resolveSafeLanding(_ decision: Decision) -> URL? {
-        let candidate = decision.deepLinkUrl ?? decision.landingUrl ?? ""
+        let candidate = decision.resolvedDeepLinkUrl ?? decision.deepLinkUrl ?? decision.resolvedLandingUrl ?? decision.landingUrl ?? ""
         let lower = candidate.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if lower.hasPrefix("javascript:") || lower.hasPrefix("data:") || lower.hasPrefix("vbscript:") || lower.hasPrefix("//") {
-            if let fallback = decision.landingUrl, fallback.hasPrefix("https://") || fallback.hasPrefix("http://") {
+            let fallback = decision.resolvedLandingUrl ?? decision.landingUrl ?? ""
+            if fallback.hasPrefix("https://") || fallback.hasPrefix("http://") {
                 return URL(string: fallback)
             }
             return nil
         }
         return URL(string: candidate)
+    }
+
+    public func attestAndBuildDeviceAttestation(
+        publisherId: String,
+        appId: String,
+        keyId: String,
+        counter: Int64 = 1,
+        tokenProvider: (String) async throws -> String
+    ) async throws -> DeviceAttestation {
+        let nonceId = try await requestAttestationChallenge(publisherId: publisherId, appId: appId, keyId: keyId)
+        let token = try await tokenProvider(nonceId)
+        _ = try await verifyAppAttest(publisherId: publisherId, appId: appId, keyId: keyId, nonceId: nonceId, counter: counter, token: token)
+        return DeviceAttestation(kind: "app_attest", token: token, timestamp: Int64(Date().timeIntervalSince1970), appId: appId)
     }
 
     public func requestAttestationChallenge(publisherId: String, appId: String, keyId: String) async throws -> String {

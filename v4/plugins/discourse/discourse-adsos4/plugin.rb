@@ -41,12 +41,41 @@ after_initialize do
       /v1/public/cmp/receipt
     ].freeze
 
-    def self.bundled_proxy_secret
+    def self.bundled_config
       cfg_path = File.expand_path('../adsos4-config.json', __FILE__)
-      return '' unless File.exist?(cfg_path)
-      JSON.parse(File.read(cfg_path))['proxy_secret'].to_s
+      return {} unless File.exist?(cfg_path)
+      parsed = JSON.parse(File.read(cfg_path))
+      parsed.is_a?(Hash) ? parsed : {}
     rescue StandardError
-      ''
+      {}
+    end
+
+    def self.hydrate_site_settings_from_bundle!
+      cfg = bundled_config
+      return if cfg.empty?
+
+      mapping = [
+        [:adsos4_display_origin, %w[display_origin sdk_origin]],
+        [:adsos4_publisher_api_origin, %w[publisher_api_origin]],
+        [:adsos4_brand_id, %w[brand_id]],
+        [:adsos4_site_id, %w[site_id]],
+        [:adsos4_default_zone_id, %w[default_zone_id zone_id]],
+        [:adsos4_proxy_secret, %w[proxy_secret]],
+        [:adsos4_locale, %w[locale]]
+      ]
+      mapping.each do |setting_name, keys|
+        next unless SiteSetting.respond_to?(setting_name) && SiteSetting.respond_to?(:"#{setting_name}=")
+        current = SiteSetting.public_send(setting_name).to_s.strip
+        next unless current.empty? || (setting_name == :adsos4_locale && current == 'auto')
+        val = keys.map { |k| cfg[k].to_s.strip }.find { |v| !v.empty? }
+        SiteSetting.public_send(:"#{setting_name}=", val) if val
+      end
+    rescue StandardError
+      nil
+    end
+
+    def self.bundled_proxy_secret
+      bundled_config['proxy_secret'].to_s
     end
 
     def self.proxy_secret
@@ -54,19 +83,20 @@ after_initialize do
     end
 
     def self.settings_snapshot
-      default_zone = SiteSetting.adsos4_default_zone_id.presence || SiteSetting.adsos4_zone_id.to_s
+      cfg = bundled_config
+      default_zone = SiteSetting.adsos4_default_zone_id.presence || SiteSetting.adsos4_zone_id.presence || cfg['default_zone_id'].presence || cfg['zone_id'].to_s
       {
-        brand_id: SiteSetting.adsos4_brand_id.to_s,
+        brand_id: (SiteSetting.adsos4_brand_id.presence || cfg['brand_id']).to_s,
         proxy_secret:,
-        site_id: SiteSetting.adsos4_site_id.to_s,
-        default_zone_id: default_zone,
-        display_origin: SiteSetting.adsos4_display_origin.to_s.sub(%r{/+$}, ''),
-        publisher_api_origin: SiteSetting.adsos4_publisher_api_origin.to_s.sub(%r{/+$}, ''),
+        site_id: (SiteSetting.adsos4_site_id.presence || cfg['site_id']).to_s,
+        default_zone_id: default_zone.to_s,
+        display_origin: (SiteSetting.adsos4_display_origin.presence || cfg['display_origin'].presence || cfg['sdk_origin']).to_s.sub(%r{/+$}, ''),
+        publisher_api_origin: (SiteSetting.adsos4_publisher_api_origin.presence || cfg['publisher_api_origin']).to_s.sub(%r{/+$}, ''),
         placements: SiteSetting.adsos4_placements.to_s,
         format: SiteSetting.adsos4_format.presence || 'banner',
-        locale: SiteSetting.adsos4_locale.presence || 'auto',
+        locale: SiteSetting.adsos4_locale.presence || cfg['locale'].presence || 'auto',
         cmp_enabled: SiteSetting.adsos4_cmp_enabled,
-        cmp_mode: SiteSetting.adsos4_cmp_enabled ? (SiteSetting.adsos4_cmp_mode.presence || 'auto') : 'off',
+        cmp_mode: SiteSetting.adsos4_cmp_enabled ? (SiteSetting.adsos4_cmp_mode.presence || cfg['cmp_mode'].presence || 'auto') : 'off',
         anti_adblock_proxy: SiteSetting.adsos4_anti_adblock_proxy
       }
     end
@@ -144,22 +174,38 @@ after_initialize do
       end
 
       def ads_txt
-        origin = (SiteSetting.adsos4_publisher_api_origin.presence || SiteSetting.adsos4_display_origin).to_s.sub(%r{/+$}, '')
-        site_id = SiteSetting.adsos4_site_id.to_s
+        snap = Adsos4Discourse.settings_snapshot
+        origin = (snap[:publisher_api_origin].presence || snap[:display_origin]).to_s.sub(%r{/+$}, '')
+        site_id = snap[:site_id].to_s
         return render(plain: '', content_type: 'text/plain', status: 200) if origin.empty? || site_id.empty?
-        uri = URI.parse("#{origin}/v1/sites/#{ERB::Util.url_encode(site_id)}/ads-txt")
-        http = Net::HTTP.new(uri.host, uri.port)
-        http.use_ssl = uri.scheme == 'https'
-        http.verify_mode = OpenSSL::SSL::VERIFY_PEER if http.use_ssl?
-        req = Net::HTTP::Get.new(uri.request_uri)
-        req['Accept'] = 'text/plain'
-        brand_id = SiteSetting.adsos4_brand_id.to_s.strip
-        req['X-AdsOS-Brand-ID'] = brand_id unless brand_id.empty?
-        resp = http.request(req)
-        render plain: resp.body, content_type: 'text/plain', status: resp.code.to_i
+        brand_id = snap[:brand_id].to_s.strip
+        candidates = [
+          "#{origin}/v1/public/ads.txt?site_id=#{ERB::Util.url_encode(site_id)}",
+          "#{origin}/v1/sites/#{ERB::Util.url_encode(site_id)}/ads-txt"
+        ]
+        candidates.each do |candidate|
+          uri = URI.parse(candidate)
+          http = Net::HTTP.new(uri.host, uri.port)
+          http.use_ssl = uri.scheme == 'https'
+          http.verify_mode = OpenSSL::SSL::VERIFY_PEER if http.use_ssl?
+          http.open_timeout = 5
+          http.read_timeout = 5
+          req = Net::HTTP::Get.new(uri.request_uri)
+          req['Accept'] = 'text/plain'
+          req['X-AdsOS-Brand-ID'] = brand_id unless brand_id.empty?
+          resp = http.request(req)
+          if resp.code.to_i == 200 && !resp.body.to_s.strip.empty?
+            return render(plain: resp.body, content_type: 'text/plain', status: 200)
+          end
+        rescue StandardError
+          next
+        end
+        render plain: '', content_type: 'text/plain', status: 200
       end
     end
   end
+
+  ::Adsos4Discourse.hydrate_site_settings_from_bundle!
 
   module ::Adsos4
     ProxyController = ::Adsos4Discourse::ProxyController

@@ -59,13 +59,15 @@ public class Adsos4TemplateHeadProcessor implements TemplateHeadProcessor {
   public Mono<Void> process(ITemplateContext context, IModel model, IModelFactory modelFactory) {
     return settingFetcher.get("basic")
         .doOnNext(basic -> {
+          String locale = Adsos4HaloProxy.resolveWithBundle(basic, "locale", "locale");
+          String cmpMode = Adsos4HaloProxy.resolveWithBundle(basic, "cmpMode", "cmp_mode");
           String html = buildHeadHtml(
-              basic.path("displayOrigin").asText(""),
-              basic.path("brandId").asText(""),
-              basic.path("siteId").asText(""),
-              basic.path("defaultZoneId").asText(""),
-              basic.path("cmpEnabled").asBoolean(true) ? basic.path("cmpMode").asText("auto") : "off",
-              basic.path("locale").asText("auto"),
+              Adsos4HaloProxy.resolveWithBundle(basic, "displayOrigin", "display_origin", "sdk_origin"),
+              Adsos4HaloProxy.resolveWithBundle(basic, "brandId", "brand_id"),
+              Adsos4HaloProxy.resolveWithBundle(basic, "siteId", "site_id"),
+              Adsos4HaloProxy.resolveWithBundle(basic, "defaultZoneId", "default_zone_id", "zone_id"),
+              basic.path("cmpEnabled").asBoolean(true) ? (cmpMode.isEmpty() ? "auto" : cmpMode) : "off",
+              locale.isEmpty() ? "auto" : locale,
               basic.path("format").asText("banner"),
               basic.path("antiAdblockProxy").asBoolean(true));
           if (!html.isEmpty()) {

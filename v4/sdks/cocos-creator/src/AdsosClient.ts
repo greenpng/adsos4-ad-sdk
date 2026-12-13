@@ -97,12 +97,36 @@ export interface Decision {
   videoUrl?: string;
   landingUrl?: string;
   deepLinkUrl?: string;
+  clickId?: string;
+  click_id?: string;
+  resolvedLandingUrl?: string;
+  resolved_landing_url?: string;
+  resolvedDeepLinkUrl?: string;
+  resolved_deep_link_url?: string;
+  clickRedirectUrl?: string;
+  click_redirect_url?: string;
+  clickNavigationMode?: 'redirect' | 'direct_async' | string;
+  click_navigation_mode?: 'redirect' | 'direct_async' | string;
+  viewAnchorToken?: string;
+  view_anchor_token?: string;
   passback?: boolean;
   passbackHtml?: string;
   passback_html?: string;
   reason?: string;
   compliance?: ComplianceDecision;
   trackers: { impression: string; viewability: string; click: string; progress?: string; complete?: string };
+}
+
+export interface DualTrackClickResolution {
+  mode: 'redirect' | 'direct_async';
+  url: string;
+  shouldPostAsyncClick: boolean;
+  clickId: string;
+}
+
+export interface ViewAnchorState {
+  viewAnchorSig: string;
+  firstViewableAt: string;
 }
 
 export interface CocosClientConfig {
@@ -141,14 +165,52 @@ export function computeRectVisibilityBps(
   return Math.max(0, Math.min(10000, Math.round((((ix1 - ix0) * (iy1 - iy0)) / (w * h)) * 10000)));
 }
 
+export function injectClickIdQuery(rawUrl: string, clickId?: string): string {
+  const cid = String(clickId || '').trim();
+  if (!rawUrl || !cid) return rawUrl;
+  if (/[?&]cid=/.test(rawUrl)) return rawUrl;
+  const sep = rawUrl.includes('?') ? '&' : '?';
+  return `${rawUrl}${sep}cid=${encodeURIComponent(cid)}`;
+}
+
 export function resolveSafeLanding(decision: Decision): string | null {
-  const cand = (decision.deepLinkUrl || decision.landingUrl || '').trim();
+  const cand = (
+    decision.resolvedDeepLinkUrl ||
+    decision.resolved_deep_link_url ||
+    decision.deepLinkUrl ||
+    decision.resolvedLandingUrl ||
+    decision.resolved_landing_url ||
+    decision.landingUrl ||
+    ''
+  ).trim();
   const low = cand.toLowerCase();
   if (low.startsWith('javascript:') || low.startsWith('data:') || low.startsWith('vbscript:') || low.startsWith('//')) {
-    const fb = (decision.landingUrl || '').trim();
+    const fb = (decision.resolvedLandingUrl || decision.resolved_landing_url || decision.landingUrl || '').trim();
     return fb.startsWith('https://') || fb.startsWith('http://') ? fb : null;
   }
   return cand || null;
+}
+
+export function resolveDualTrackClick(decision: Decision): DualTrackClickResolution | null {
+  const mode = String(decision.clickNavigationMode || decision.click_navigation_mode || '').trim().toLowerCase();
+  const clickId = String(decision.clickId || decision.click_id || '').trim();
+  const deepLink = String(decision.resolvedDeepLinkUrl || decision.resolved_deep_link_url || decision.deepLinkUrl || '').trim();
+  const landing = String(decision.resolvedLandingUrl || decision.resolved_landing_url || decision.landingUrl || '').trim();
+  const redirectUrl = String(decision.clickRedirectUrl || decision.click_redirect_url || '').trim();
+  const isHttpLanding = landing.startsWith('https://') || landing.startsWith('http://');
+  if (mode === 'redirect' || (!mode && !deepLink && redirectUrl && isHttpLanding)) {
+    if (redirectUrl.startsWith('https://') || redirectUrl.startsWith('http://')) {
+      return { mode: 'redirect', url: redirectUrl, shouldPostAsyncClick: false, clickId };
+    }
+  }
+  const safeTarget = resolveSafeLanding(decision);
+  if (!safeTarget) return null;
+  return {
+    mode: 'direct_async',
+    url: injectClickIdQuery(safeTarget, clickId),
+    shouldPostAsyncClick: true,
+    clickId,
+  };
 }
 
 export class AdsosClient {
@@ -235,9 +297,30 @@ export class AdsosClient {
     return { filled: true, decision: parsed.decision };
   }
 
+  private anchorByRequest = new Map<string, ViewAnchorState>();
+
+  getViewAnchor(requestId: string): ViewAnchorState | undefined {
+    return this.anchorByRequest.get(requestId);
+  }
+
+  private captureAnchorFromBatch(requestId: string, body: Record<string, unknown> | null): void {
+    if (!body || !requestId) return;
+    const results = Array.isArray(body.results) ? body.results : [];
+    const first = (results[0] && typeof results[0] === 'object' ? results[0] : body) as Record<string, unknown>;
+    const sig = String(first.view_anchor_sig || '');
+    const firstAt = String(first.first_viewable_at || '');
+    if (sig) {
+      this.anchorByRequest.set(requestId, { viewAnchorSig: sig, firstViewableAt: firstAt });
+    }
+  }
+
   async trackImpression(decision: Decision, rendered = true): Promise<number> {
     if (decision.passback) return 204;
     const proof = parseTrackerProof(decision.trackers.impression);
+    const seedToken = String(decision.viewAnchorToken || decision.view_anchor_token || '');
+    if (seedToken && !this.anchorByRequest.has(decision.requestId)) {
+      this.anchorByRequest.set(decision.requestId, { viewAnchorSig: seedToken, firstViewableAt: '' });
+    }
     const resp = await this.fetchImpl(`${this.endpoint}/v1/events/batch`, {
       method: 'POST',
       headers: this.buildHeaders(),
@@ -245,6 +328,8 @@ export class AdsosClient {
         events: [{ request_id: proof.rid, event_type: 'impression', exp: proof.exp, sig: proof.sig, rendered }],
       }),
     });
+    const body = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+    this.captureAnchorFromBatch(decision.requestId, body);
     return resp.status;
   }
 
@@ -253,26 +338,35 @@ export class AdsosClient {
     visibleRatioBps: number,
     continuousVisibleMs: number,
     pageVisible = true,
+    anchor?: Partial<ViewAnchorState>,
   ): Promise<number> {
     if (decision.passback) return 204;
     const proof = parseTrackerProof(decision.trackers.viewability);
+    const saved = this.anchorByRequest.get(decision.requestId);
+    const viewAnchorSig = String(
+      anchor?.viewAnchorSig || saved?.viewAnchorSig || decision.viewAnchorToken || decision.view_anchor_token || '',
+    );
+    const firstViewableAt = String(anchor?.firstViewableAt || saved?.firstViewableAt || '');
+    const ev: Record<string, unknown> = {
+      request_id: proof.rid,
+      event_type: 'viewability',
+      exp: proof.exp,
+      sig: proof.sig,
+      publisher_type: 'in_game',
+      visible_ratio_bps: visibleRatioBps,
+      continuous_visible_ms: continuousVisibleMs,
+      page_visible: pageVisible,
+      occluded: false,
+    };
+    if (viewAnchorSig) ev.view_anchor_sig = viewAnchorSig;
+    if (firstViewableAt) ev.first_viewable_at = firstViewableAt;
     const resp = await this.fetchImpl(`${this.endpoint}/v1/events/batch`, {
       method: 'POST',
       headers: this.buildHeaders(),
-      body: JSON.stringify({
-        events: [{
-          request_id: proof.rid,
-          event_type: 'viewability',
-          exp: proof.exp,
-          sig: proof.sig,
-          publisher_type: 'in_game',
-          visible_ratio_bps: visibleRatioBps,
-          continuous_visible_ms: continuousVisibleMs,
-          page_visible: pageVisible,
-          occluded: false,
-        }],
-      }),
+      body: JSON.stringify({ events: [ev] }),
     });
+    const body = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+    this.captureAnchorFromBatch(decision.requestId, body);
     return resp.status;
   }
 
@@ -306,22 +400,75 @@ export class AdsosClient {
   ): Promise<number> {
     if (decision.passback) return 204;
     const proof = parseTrackerProof(decision.trackers.click);
+    const clickId = String(decision.clickId || decision.click_id || '').trim();
+    const ev: Record<string, unknown> = {
+      request_id: proof.rid,
+      event_type: 'click',
+      exp: proof.exp,
+      sig: proof.sig,
+      time_to_click_ms: opts?.timeToClickMs,
+      visible_ratio_bps: opts?.visibleRatioBps,
+      page_visible: opts?.pageVisible ?? true,
+    };
+    if (clickId) ev.event_id = clickId;
     const resp = await this.fetchImpl(`${this.endpoint}/v1/events/batch`, {
       method: 'POST',
       headers: this.buildHeaders(),
-      body: JSON.stringify({
-        events: [{
-          request_id: proof.rid,
-          event_type: 'click',
-          exp: proof.exp,
-          sig: proof.sig,
-          time_to_click_ms: opts?.timeToClickMs,
-          visible_ratio_bps: opts?.visibleRatioBps,
-          page_visible: opts?.pageVisible ?? true,
-        }],
-      }),
+      body: JSON.stringify({ events: [ev] }),
     });
     return resp.status;
+  }
+
+  async requestAttestationChallenge(input: {
+    platform?: string;
+    publisherId: string;
+    appId: string;
+    keyId?: string;
+  }): Promise<{ status: number; nonceId: string; body: Record<string, unknown> | null }> {
+    const resp = await this.fetchImpl(`${this.endpoint}/v1/attestation/challenge`, {
+      method: 'POST',
+      headers: this.buildHeaders(),
+      body: JSON.stringify({
+        platform: input.platform || 'in_game',
+        publisher_id: input.publisherId,
+        app_id: input.appId,
+        ...(input.keyId ? { key_id: input.keyId } : {}),
+      }),
+    });
+    const body = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+    return { status: resp.status, nonceId: String(body?.nonce_id || ''), body };
+  }
+
+  async verifyAttestation(input: {
+    platform?: string;
+    publisherId: string;
+    appId: string;
+    nonceId: string;
+    token: string;
+    counter?: number;
+    keyId?: string;
+  }): Promise<{ status: number; body: Record<string, unknown> | null; attestation: DeviceAttestation }> {
+    const plat = input.platform || 'in_game';
+    const resp = await this.fetchImpl(`${this.endpoint}/v1/attestation/verify`, {
+      method: 'POST',
+      headers: this.buildHeaders(),
+      body: JSON.stringify({
+        platform: plat,
+        publisher_id: input.publisherId,
+        app_id: input.appId,
+        nonce_id: input.nonceId,
+        token: input.token,
+        ...(typeof input.counter === 'number' ? { counter: input.counter } : {}),
+        ...(input.keyId ? { key_id: input.keyId } : {}),
+      }),
+    });
+    const body = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+    const kind: DeviceAttestation['kind'] = plat === 'ios' || plat === 'apple_app_attest' ? 'app_attest' : 'play_integrity';
+    return {
+      status: resp.status,
+      body,
+      attestation: { kind, token: input.token, timestamp: Math.floor(this.now() / 1000), app_id: input.appId },
+    };
   }
 
   async reportAd(

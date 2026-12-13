@@ -111,11 +111,25 @@ class Adsos4ProxyController extends ControllerBase {
     if ($cfg['brand_id'] !== '') {
       $headers['X-AdsOS-Brand-ID'] = $cfg['brand_id'];
     }
-    $resp = \Drupal::httpClient()->request('GET', $pubApi . '/v1/sites/' . rawurlencode($siteId) . '/ads-txt', [
-      'verify' => TRUE,
-      'timeout' => 5.0,
-      'headers' => $headers,
-    ]);
-    return new Response((string) $resp->getBody(), $resp->getStatusCode(), ['Content-Type' => 'text/plain; charset=utf-8']);
+    $candidates = [
+      $pubApi . '/v1/public/ads.txt?site_id=' . rawurlencode($siteId),
+      $pubApi . '/v1/sites/' . rawurlencode($siteId) . '/ads-txt',
+    ];
+    foreach ($candidates as $url) {
+      try {
+        $resp = \Drupal::httpClient()->request('GET', $url, [
+          'verify' => TRUE,
+          'timeout' => 5.0,
+          'headers' => $headers,
+        ]);
+        $body = (string) $resp->getBody();
+        if ($resp->getStatusCode() === 200 && trim($body) !== '') {
+          return new Response($body, 200, ['Content-Type' => 'text/plain; charset=utf-8']);
+        }
+      } catch (\Throwable $e) {
+        continue;
+      }
+    }
+    return new Response('', 200, ['Content-Type' => 'text/plain; charset=utf-8']);
   }
 }

@@ -29,7 +29,8 @@ public class Adsos4Plugin extends BasePlugin {
 
   @Override
   public void start() {
-    // Halo 2.x reactive settings & routes registered via Spring beans.
+    // Hydrate bundled adsos4-config.json on plugin activation / first boot.
+    Adsos4HaloProxy.loadBundledConfig();
   }
 
   @Override

@@ -122,7 +122,8 @@
       if (!adsosApi || typeof adsosApi.init !== 'function') return;
       if (typeof document === 'undefined') return;
 
-      var consent = typeof root.AdsosCMP !== 'undefined' ? root.AdsosCMP.getConsent() : cfg.consent;
+      var cmpRef = root.AdsOSCMP || root.AdsosCMP;
+      var consent = cmpRef && typeof cmpRef.getConsent === 'function' ? cmpRef.getConsent() : cfg.consent;
       var targets = [];
       var seenEls = [];
       function pushTarget(el, z, s, b, loc) {
@@ -176,17 +177,20 @@
     }
 
     function ensureCMPAndStart() {
-      if (cmpMode !== 'off' && typeof root.AdsosCMP === 'undefined' && origin) {
+      var cmpRef = root.AdsOSCMP || root.AdsosCMP;
+      var cmpInitOpts = { endpoint: origin, brandId: brandId, siteId: siteId, zoneId: zoneId, locale: locale, autoOpen: cmpMode === 'modal' };
+      if (cmpMode !== 'off' && !cmpRef && origin) {
         loadScript(buildEndpointUrl(origin, '/sdk/adsos-cmp.js'), function () {
-          if (typeof root.AdsosCMP !== 'undefined') {
-            root.AdsosCMP.init({ locale: locale, autoOpen: cmpMode === 'modal' });
+          var loadedCmp = root.AdsOSCMP || root.AdsosCMP;
+          if (loadedCmp && typeof loadedCmp.init === 'function') {
+            loadedCmp.init(cmpInitOpts);
           }
           startSDK();
         });
         return;
       }
-      if (cmpMode !== 'off' && typeof root.AdsosCMP !== 'undefined') {
-        root.AdsosCMP.init({ locale: locale, autoOpen: cmpMode === 'modal' });
+      if (cmpMode !== 'off' && cmpRef && typeof cmpRef.init === 'function') {
+        cmpRef.init(cmpInitOpts);
       }
       startSDK();
     }

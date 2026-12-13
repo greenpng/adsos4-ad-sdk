@@ -30,6 +30,7 @@ namespace Adsos.Sdk
         public Button reportButton;
         public Button closeButton;
         public string locale = "en";
+        public bool requireViewportPixelForImpression = false;
 
         public event Action<AdsosDecision> OnDoNotSell;
         public event Action<AdsosDecision, string, string> OnReportFeedback;
@@ -42,6 +43,8 @@ namespace Adsos.Sdk
         private bool _passbackActive;
         private bool _foreground = true;
         private bool _focused = true;
+        private string _viewAnchorSig = "";
+        private string _firstViewableAt = "";
         private float _renderedAtRealtime;
         private string _lastSiteId = "";
         private string _lastZoneId = "";
@@ -155,9 +158,25 @@ namespace Adsos.Sdk
                 }
             }
 
+            _viewAnchorSig = filled.viewAnchorToken ?? "";
+            _firstViewableAt = "";
+            var needsPixelGate = requireViewportPixelForImpression ||
+                string.Equals(filled.format, "native_feed", StringComparison.OrdinalIgnoreCase);
+            if (needsPixelGate)
+            {
+                var gateWait = new WaitForSeconds(0.1f);
+                while (_activeDecision == filled && ComputeCurrentViewportRatioBps() <= 0)
+                {
+                    yield return gateWait;
+                }
+                if (_activeDecision != filled) yield break;
+            }
             _rendered = true;
             _renderedAtRealtime = Time.realtimeSinceStartup;
-            yield return client.TrackImpression(filled, true);
+            yield return client.TrackImpression(filled, true, (sig, firstAt) =>
+            {
+                if (!string.IsNullOrEmpty(sig)) { _viewAnchorSig = sig; _firstViewableAt = firstAt; }
+            });
             _viewRoutine = StartCoroutine(ObserveViewabilityCoroutine(filled));
         }
 
@@ -219,8 +238,19 @@ namespace Adsos.Sdk
             if (_passbackActive || _activeDecision == null || client == null) return;
             long elapsedMs = _renderedAtRealtime > 0f ? (long)Mathf.Max(0f, (Time.realtimeSinceStartup - _renderedAtRealtime) * 1000f) : 0L;
             int ratioBps = ComputeCurrentViewportRatioBps();
-            client.StartCoroutine(client.TrackClick(_activeDecision, elapsedMs, ratioBps));
-            client.OpenSafeLanding(_activeDecision);
+            var clickPlan = client.ResolveDualTrackClick(_activeDecision);
+            if (clickPlan == null || clickPlan.shouldPostAsyncClick)
+            {
+                client.StartCoroutine(client.TrackClick(_activeDecision, elapsedMs, ratioBps));
+            }
+            if (clickPlan != null && !string.IsNullOrEmpty(clickPlan.url))
+            {
+                Application.OpenURL(clickPlan.url);
+            }
+            else
+            {
+                client.OpenSafeLanding(_activeDecision);
+            }
         }
 
         public void OnWhyThisAdClicked()
@@ -269,6 +299,7 @@ namespace Adsos.Sdk
         {
             bool anchored = false;
             float continuousMs = 0f;
+            float minVisibleMs = (string.Equals(decision.kind, "video", StringComparison.OrdinalIgnoreCase) || !string.IsNullOrEmpty(decision.videoUrl)) ? 2050f : 1050f;
             var wait = new WaitForSeconds(0.1f);
             while (_activeDecision == decision)
             {
@@ -283,12 +314,15 @@ namespace Adsos.Sdk
                 if (!anchored)
                 {
                     anchored = true;
-                    yield return client.TrackViewability(decision, ratioBps, 0);
+                    yield return client.TrackViewability(decision, ratioBps, 0, _viewAnchorSig, _firstViewableAt, (sig, firstAt) =>
+                    {
+                        if (!string.IsNullOrEmpty(sig)) { _viewAnchorSig = sig; _firstViewableAt = firstAt; }
+                    });
                 }
                 continuousMs += 100f;
-                if (continuousMs >= 1050f)
+                if (continuousMs >= minVisibleMs)
                 {
-                    yield return client.TrackViewability(decision, ratioBps, (long)continuousMs);
+                    yield return client.TrackViewability(decision, ratioBps, (long)continuousMs, _viewAnchorSig, _firstViewableAt);
                     yield break;
                 }
             }

@@ -154,4 +154,83 @@ test('uni-app normalizeConsent, computeViewportRatioBps, resolveSafeLanding, and
   assert.match(vueSrc, /onAppShow/);
   assert.match(vueSrc, /onAppHide/);
   assert.match(vueSrc, /releaseOnNoRender/);
+  assert.match(vueSrc, /native_feed/);
+});
+
+test('uni-app Wave 16 3A: dual-track click_id, two-phase view_anchor_sig, and /v1/attestation/*', async () => {
+  const seen = [];
+  const srv = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      const body = raw ? JSON.parse(raw) : {};
+      seen.push({ url: req.url, body });
+      if (req.url === '/v1/attestation/challenge') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, nonce_id: 'nonce_uni_1' }));
+        return;
+      }
+      if (req.url === '/v1/attestation/verify') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, verified: true }));
+        return;
+      }
+      if (req.url === '/v1/events/batch' && body.events && body.events[0] && body.events[0].event_type === 'impression') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, view_anchor_sig: 'vsig_uni_1' }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{"ok":true}');
+    });
+  });
+
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  try {
+    const port = srv.address().port;
+    const cfg = {
+      endpoint: `http://127.0.0.1:${port}`,
+      request: async ({ url, method, header, body }) => {
+        const resp = await fetch(url, { method, headers: Object.assign({ 'Content-Type': 'application/json' }, header || {}), body: JSON.stringify(body) });
+        return { status: resp.status, body: JSON.parse(await resp.text()) };
+      },
+    };
+    const ch = await adsos.requestAttestationChallenge(cfg, { platform: 'android', publisherId: 'p1', appId: 'com.demo.uni' });
+    assert.equal(ch.nonceId, 'nonce_uni_1');
+    const ver = await adsos.verifyAttestation(cfg, { platform: 'android', publisherId: 'p1', appId: 'com.demo.uni', nonceId: ch.nonceId, token: 'dummy_uni_attest' });
+    assert.equal(ver.attestation.token, 'dummy_uni_attest');
+
+    const dec = {
+      requestId: 'r_uni_3a',
+      clickId: 'clk_uni_3a',
+      clickNavigationMode: 'redirect',
+      clickRedirectUrl: 'https://ads.example/v1/click?rid=r_uni_3a&cid=clk_uni_3a',
+      resolvedLandingUrl: 'https://adv.example/p?cid=clk_uni_3a',
+      resolvedDeepLinkUrl: 'myapp://item/1?cid=clk_uni_3a',
+      viewAnchorToken: 'dummy_anchor_uni',
+      trackers: {
+        impression: 'https://ads.example/v1/imp?rid=r_uni_3a&exp=1999999999&sig=si',
+        viewability: 'https://ads.example/v1/view?rid=r_uni_3a&exp=1999999999&sig=sv',
+        click: 'https://ads.example/v1/click?rid=r_uni_3a&exp=1999999999&sig=sc',
+      },
+    };
+    const redir = adsos.resolveDualTrackClick(dec);
+    assert.equal(redir.mode, 'redirect');
+    assert.equal(redir.url, dec.clickRedirectUrl);
+    const direct = adsos.resolveDualTrackClick(Object.assign({}, dec, { clickNavigationMode: 'direct_async' }));
+    assert.equal(direct.mode, 'direct_async');
+    assert.ok(direct.url.includes('cid=clk_uni_3a'));
+
+    await adsos.trackImpression(cfg, dec, true);
+    const anchor = adsos.getViewAnchor('r_uni_3a');
+    assert.equal(anchor.viewAnchorSig, 'vsig_uni_1');
+    await adsos.trackViewability(cfg, dec, 6500, 1200, true);
+    const viewEv = seen.find((s) => s.url === '/v1/events/batch' && s.body.events[0].event_type === 'viewability');
+    assert.equal(viewEv.body.events[0].view_anchor_sig, 'vsig_uni_1');
+    await adsos.trackClick(cfg, dec, { visibleRatioBps: 6500, timeToClickMs: 300 });
+    const clkEv = seen.find((s) => s.url === '/v1/events/batch' && s.body.events[0].event_type === 'click');
+    assert.equal(clkEv.body.events[0].event_id, 'clk_uni_3a');
+  } finally {
+    await new Promise((r) => srv.close(r));
+  }
 });

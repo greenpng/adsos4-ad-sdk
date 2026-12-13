@@ -170,10 +170,34 @@ async function releaseOnNoRender(cfg, decision, reason) {
   });
 }
 
+var viewAnchorCache = {};
+
+function captureAnchorFromResp(requestId, resp) {
+  if (!requestId || !resp) return;
+  var body = typeof resp.body === 'string' ? (function () { try { return JSON.parse(resp.body); } catch (_) { return null; } })() : resp.body;
+  if (!body || typeof body !== 'object') return;
+  var first = Array.isArray(body.results) && body.results[0] ? body.results[0] : body;
+  if (first && first.view_anchor_sig) {
+    viewAnchorCache[requestId] = {
+      viewAnchorSig: String(first.view_anchor_sig),
+      firstViewableAt: String(first.first_viewable_at || ''),
+    };
+  }
+}
+
+function getViewAnchor(requestId) {
+  return viewAnchorCache[requestId] || null;
+}
+
 async function trackImpression(cfg, decision, rendered) {
   if (decision && decision.passback) return { status: 204 };
   var proof = parseProof(decision.trackers.impression);
-  return postEventsBatch(cfg, [
+  var reqId = decision.requestId || proof.rid;
+  var seed = decision.viewAnchorToken || decision.view_anchor_token || '';
+  if (seed && reqId && !viewAnchorCache[reqId]) {
+    viewAnchorCache[reqId] = { viewAnchorSig: String(seed), firstViewableAt: '' };
+  }
+  var res = await postEventsBatch(cfg, [
     {
       request_id: proof.rid,
       event_type: 'impression',
@@ -182,40 +206,51 @@ async function trackImpression(cfg, decision, rendered) {
       rendered: rendered !== false,
     },
   ]);
+  captureAnchorFromResp(reqId, res);
+  return res;
 }
 
-async function trackViewability(cfg, decision, visibleRatioBps, continuousVisibleMs, pageVisible) {
+async function trackViewability(cfg, decision, visibleRatioBps, continuousVisibleMs, pageVisible, anchor) {
   if (decision && decision.passback) return { status: 204 };
   var proof = parseProof(decision.trackers.viewability);
-  return postEventsBatch(cfg, [
-    {
-      request_id: proof.rid,
-      event_type: 'viewability',
-      exp: proof.exp,
-      sig: proof.sig,
-      visible_ratio_bps: visibleRatioBps,
-      continuous_visible_ms: continuousVisibleMs || 0,
-      page_visible: pageVisible !== false,
-      occluded: false,
-    },
-  ]);
+  var reqId = decision.requestId || proof.rid;
+  var saved = viewAnchorCache[reqId] || {};
+  var a = anchor || {};
+  var sigVal = a.viewAnchorSig || a.view_anchor_sig || saved.viewAnchorSig || decision.viewAnchorToken || decision.view_anchor_token || '';
+  var firstAt = a.firstViewableAt || a.first_viewable_at || saved.firstViewableAt || '';
+  var ev = {
+    request_id: proof.rid,
+    event_type: 'viewability',
+    exp: proof.exp,
+    sig: proof.sig,
+    visible_ratio_bps: visibleRatioBps,
+    continuous_visible_ms: continuousVisibleMs || 0,
+    page_visible: pageVisible !== false,
+    occluded: false,
+  };
+  if (sigVal) ev.view_anchor_sig = String(sigVal);
+  if (firstAt) ev.first_viewable_at = String(firstAt);
+  var res = await postEventsBatch(cfg, [ev]);
+  captureAnchorFromResp(reqId, res);
+  return res;
 }
 
 async function trackClick(cfg, decision, opts) {
   if (decision && decision.passback) return { status: 204 };
   var proof = parseProof(decision.trackers.click);
   var o = opts || {};
-  return postEventsBatch(cfg, [
-    {
-      request_id: proof.rid,
-      event_type: 'click',
-      exp: proof.exp,
-      sig: proof.sig,
-      visible_ratio_bps: o.visibleRatioBps,
-      time_to_click_ms: o.timeToClickMs,
-      page_visible: o.pageVisible !== false,
-    },
-  ]);
+  var clickId = String((decision && (decision.clickId || decision.click_id)) || '').trim();
+  var ev = {
+    request_id: proof.rid,
+    event_type: 'click',
+    exp: proof.exp,
+    sig: proof.sig,
+    visible_ratio_bps: o.visibleRatioBps,
+    time_to_click_ms: o.timeToClickMs,
+    page_visible: o.pageVisible !== false,
+  };
+  if (clickId) ev.event_id = clickId;
+  return postEventsBatch(cfg, [ev]);
 }
 
 async function reportAdFeedback(cfg, input) {
@@ -272,14 +307,96 @@ async function submitCmpReceipt(cfg, input) {
   });
 }
 
+function injectClickIdQuery(rawUrl, clickId) {
+  var cid = String(clickId || '').trim();
+  if (!rawUrl || !cid) return rawUrl;
+  if (/[?&]cid=/.test(rawUrl)) return rawUrl;
+  var sep = rawUrl.indexOf('?') >= 0 ? '&' : '?';
+  return rawUrl + sep + 'cid=' + encodeURIComponent(cid);
+}
+
 function resolveSafeLanding(decision) {
-  var candidate = String((decision && (decision.deepLinkUrl || decision.landingUrl)) || '').trim();
+  var candidate = String(
+    (decision && (
+      decision.resolvedDeepLinkUrl ||
+      decision.resolved_deep_link_url ||
+      decision.deepLinkUrl ||
+      decision.resolvedLandingUrl ||
+      decision.resolved_landing_url ||
+      decision.landingUrl
+    )) || ''
+  ).trim();
   var low = candidate.toLowerCase();
   if (low.indexOf('javascript:') === 0 || low.indexOf('data:') === 0 || low.indexOf('vbscript:') === 0 || low.indexOf('//') === 0) {
-    var fb = String((decision && decision.landingUrl) || '').trim();
+    var fb = String((decision && (decision.resolvedLandingUrl || decision.resolved_landing_url || decision.landingUrl)) || '').trim();
     return fb.indexOf('https://') === 0 || fb.indexOf('http://') === 0 ? fb : null;
   }
   return candidate || null;
+}
+
+function resolveDualTrackClick(decision) {
+  if (!decision) return null;
+  var mode = String(decision.clickNavigationMode || decision.click_navigation_mode || '').trim().toLowerCase();
+  var clickId = String(decision.clickId || decision.click_id || '').trim();
+  var deepLink = String(decision.resolvedDeepLinkUrl || decision.resolved_deep_link_url || decision.deepLinkUrl || '').trim();
+  var landing = String(decision.resolvedLandingUrl || decision.resolved_landing_url || decision.landingUrl || '').trim();
+  var redirectUrl = String(decision.clickRedirectUrl || decision.click_redirect_url || '').trim();
+  var isHttpLanding = landing.indexOf('https://') === 0 || landing.indexOf('http://') === 0;
+  if (mode === 'redirect' || (!mode && !deepLink && redirectUrl && isHttpLanding)) {
+    if (redirectUrl.indexOf('https://') === 0 || redirectUrl.indexOf('http://') === 0) {
+      return { mode: 'redirect', url: redirectUrl, shouldPostAsyncClick: false, clickId: clickId };
+    }
+  }
+  var safeTarget = resolveSafeLanding(decision);
+  if (!safeTarget) return null;
+  return {
+    mode: 'direct_async',
+    url: injectClickIdQuery(safeTarget, clickId),
+    shouldPostAsyncClick: true,
+    clickId: clickId,
+  };
+}
+
+async function requestAttestationChallenge(cfg, input) {
+  var base = String(cfg.endpoint).replace(/\/$/, '');
+  var inp = input || {};
+  var resp = await cfg.request({
+    url: base + '/v1/attestation/challenge',
+    method: 'POST',
+    header: buildHeaders(cfg, inp.brandId),
+    body: {
+      platform: inp.platform || 'wechat',
+      publisher_id: inp.publisherId || '',
+      app_id: inp.appId || '',
+      key_id: inp.keyId || undefined,
+    },
+  });
+  var body = typeof resp.body === 'string' ? JSON.parse(resp.body || '{}') : (resp.body || {});
+  return { status: resp.status, nonceId: String(body.nonce_id || ''), body: body };
+}
+
+async function verifyAttestation(cfg, input) {
+  var base = String(cfg.endpoint).replace(/\/$/, '');
+  var inp = input || {};
+  var plat = inp.platform || 'wechat';
+  var resp = await cfg.request({
+    url: base + '/v1/attestation/verify',
+    method: 'POST',
+    header: buildHeaders(cfg, inp.brandId),
+    body: {
+      platform: plat,
+      publisher_id: inp.publisherId || '',
+      app_id: inp.appId || '',
+      nonce_id: inp.nonceId || '',
+      token: inp.token || '',
+    },
+  });
+  var kindMap = { wechat: 'wechat_session', alipay: 'alipay_auth', douyin: 'douyin_session', ios: 'app_attest', android: 'play_integrity' };
+  return {
+    status: resp.status,
+    body: resp.body,
+    attestation: { kind: kindMap[plat] || 'wechat_session', token: inp.token || '', app_id: inp.appId || '' },
+  };
 }
 
 module.exports = {
@@ -297,7 +414,12 @@ module.exports = {
   trackImpression: trackImpression,
   trackViewability: trackViewability,
   trackClick: trackClick,
+  getViewAnchor: getViewAnchor,
   reportAdFeedback: reportAdFeedback,
   submitCmpReceipt: submitCmpReceipt,
+  injectClickIdQuery: injectClickIdQuery,
   resolveSafeLanding: resolveSafeLanding,
+  resolveDualTrackClick: resolveDualTrackClick,
+  requestAttestationChallenge: requestAttestationChallenge,
+  verifyAttestation: verifyAttestation,
 };

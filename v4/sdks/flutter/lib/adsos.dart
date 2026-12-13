@@ -180,7 +180,7 @@ class AdsosClient {
     }
   }
 
-  Future<int> postEventsBatch(List<Map<String, dynamic>> events) async {
+  Future<Map<String, dynamic>> postEventsBatchWithResult(List<Map<String, dynamic>> events) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     try {
       final req = await client.postUrl(buildEndpointUri('/v1/events/batch'));
@@ -191,11 +191,36 @@ class AdsosClient {
       }
       req.write(jsonEncode({'events': events}));
       final resp = await req.close();
-      await resp.drain<void>();
-      return resp.statusCode;
+      final text = await utf8.decoder.bind(resp).join();
+      String viewAnchorSig = '';
+      String firstViewableAt = '';
+      try {
+        final decoded = jsonDecode(text);
+        if (decoded is Map<String, dynamic>) {
+          final results = decoded['results'];
+          if (results is List && results.isNotEmpty && results.first is Map) {
+            final first = results.first as Map;
+            viewAnchorSig = (first['view_anchor_sig'] as String?) ?? '';
+            firstViewableAt = (first['first_viewable_at'] as String?) ?? '';
+          } else {
+            viewAnchorSig = (decoded['view_anchor_sig'] as String?) ?? '';
+            firstViewableAt = (decoded['first_viewable_at'] as String?) ?? '';
+          }
+        }
+      } catch (_) {}
+      return {
+        'status': resp.statusCode,
+        'viewAnchorSig': viewAnchorSig,
+        'firstViewableAt': firstViewableAt,
+      };
     } finally {
       client.close();
     }
+  }
+
+  Future<int> postEventsBatch(List<Map<String, dynamic>> events) async {
+    final res = await postEventsBatchWithResult(events);
+    return (res['status'] as int?) ?? 0;
   }
 
   Uri buildVastUri({
@@ -227,11 +252,11 @@ class AdsosClient {
     };
   }
 
-  Future<int> trackImpression(Map<String, dynamic> decision, {bool rendered = true}) async {
-    if (decision['passback'] == true) return 204;
+  Future<Map<String, dynamic>> trackImpressionWithAnchor(Map<String, dynamic> decision, {bool rendered = true}) async {
+    if (decision['passback'] == true) return {'status': 204, 'viewAnchorSig': '', 'firstViewableAt': ''};
     final trackers = decision['trackers'] as Map<String, dynamic>? ?? const {};
     final proof = parseProof((trackers['impression'] ?? '') as String);
-    return postEventsBatch([
+    return postEventsBatchWithResult([
       {
         'request_id': proof['rid'],
         'event_type': 'impression',
@@ -242,16 +267,26 @@ class AdsosClient {
     ]);
   }
 
-  Future<int> trackViewability(
+  Future<int> trackImpression(Map<String, dynamic> decision, {bool rendered = true}) async {
+    final res = await trackImpressionWithAnchor(decision, rendered: rendered);
+    return (res['status'] as int?) ?? 0;
+  }
+
+  Future<Map<String, dynamic>> trackViewabilityWithAnchor(
     Map<String, dynamic> decision, {
     required int visibleRatioBps,
     required int continuousVisibleMs,
     bool? pageVisible,
+    String? viewAnchorSig,
+    String? firstViewableAt,
   }) async {
-    if (decision['passback'] == true) return 204;
+    if (decision['passback'] == true) return {'status': 204, 'viewAnchorSig': '', 'firstViewableAt': ''};
     final trackers = decision['trackers'] as Map<String, dynamic>? ?? const {};
     final proof = parseProof((trackers['viewability'] ?? '') as String);
-    return postEventsBatch([
+    final anchor = (viewAnchorSig != null && viewAnchorSig.isNotEmpty)
+        ? viewAnchorSig
+        : ((decision['viewAnchorToken'] as String?) ?? (decision['view_anchor_token'] as String?) ?? '');
+    return postEventsBatchWithResult([
       {
         'request_id': proof['rid'],
         'event_type': 'viewability',
@@ -261,8 +296,29 @@ class AdsosClient {
         'continuous_visible_ms': continuousVisibleMs,
         'page_visible': pageVisible ?? _foreground,
         'occluded': false,
+        if (anchor.isNotEmpty) 'view_anchor_sig': anchor,
+        if (firstViewableAt != null && firstViewableAt.isNotEmpty) 'first_viewable_at': firstViewableAt,
       },
     ]);
+  }
+
+  Future<int> trackViewability(
+    Map<String, dynamic> decision, {
+    required int visibleRatioBps,
+    required int continuousVisibleMs,
+    bool? pageVisible,
+    String? viewAnchorSig,
+    String? firstViewableAt,
+  }) async {
+    final res = await trackViewabilityWithAnchor(
+      decision,
+      visibleRatioBps: visibleRatioBps,
+      continuousVisibleMs: continuousVisibleMs,
+      pageVisible: pageVisible,
+      viewAnchorSig: viewAnchorSig,
+      firstViewableAt: firstViewableAt,
+    );
+    return (res['status'] as int?) ?? 0;
   }
 
   Future<int> trackClick(
@@ -274,9 +330,11 @@ class AdsosClient {
     if (decision['passback'] == true) return 204;
     final trackers = decision['trackers'] as Map<String, dynamic>? ?? const {};
     final proof = parseProof((trackers['click'] ?? '') as String);
+    final clickId = ((decision['clickId'] as String?) ?? (decision['click_id'] as String?) ?? '').trim();
     return postEventsBatch([
       {
         'request_id': proof['rid'],
+        if (clickId.isNotEmpty) 'event_id': clickId,
         'event_type': 'click',
         'exp': proof['exp'],
         'sig': proof['sig'],
@@ -401,9 +459,44 @@ class AdsosClient {
     }
   }
 
+  Uri _injectClickId(Uri uri, String clickId) {
+    if (clickId.isEmpty || uri.queryParameters.containsKey('cid')) return uri;
+    final params = Map<String, String>.from(uri.queryParameters)..['cid'] = clickId;
+    return uri.replace(queryParameters: params);
+  }
+
+  Map<String, dynamic>? resolveDualTrackClick(Map<String, dynamic> decision) {
+    final mode = ((decision['clickNavigationMode'] as String?) ?? (decision['click_navigation_mode'] as String?) ?? '').trim().toLowerCase();
+    final clickId = ((decision['clickId'] as String?) ?? (decision['click_id'] as String?) ?? '').trim();
+    final deepLink = ((decision['resolvedDeepLinkUrl'] as String?) ?? (decision['resolved_deep_link_url'] as String?) ?? (decision['deepLinkUrl'] as String?) ?? '').trim();
+    final landing = ((decision['resolvedLandingUrl'] as String?) ?? (decision['resolved_landing_url'] as String?) ?? (decision['landingUrl'] as String?) ?? '').trim();
+    final redirectRaw = ((decision['clickRedirectUrl'] as String?) ?? (decision['click_redirect_url'] as String?) ?? '').trim();
+    final isHttpLanding = landing.startsWith('https://') || landing.startsWith('http://');
+
+    if (mode == 'redirect' || (mode.isEmpty && deepLink.isEmpty && redirectRaw.isNotEmpty && isHttpLanding)) {
+      final redirUri = Uri.tryParse(redirectRaw);
+      if (redirUri != null && (redirUri.scheme == 'https' || redirUri.scheme == 'http')) {
+        return {
+          'mode': 'redirect',
+          'url': redirUri,
+          'shouldPostAsyncClick': false,
+          'clickId': clickId,
+        };
+      }
+    }
+    final safeUri = resolveSafeLanding(decision);
+    if (safeUri == null) return null;
+    return {
+      'mode': 'direct_async',
+      'url': _injectClickId(safeUri, clickId),
+      'shouldPostAsyncClick': true,
+      'clickId': clickId,
+    };
+  }
+
   Uri? resolveSafeLanding(Map<String, dynamic> decision) {
-    final deepLink = (decision['deepLinkUrl'] as String? ?? '').trim();
-    final landing = (decision['landingUrl'] as String? ?? '').trim();
+    final deepLink = ((decision['resolvedDeepLinkUrl'] as String?) ?? (decision['resolved_deep_link_url'] as String?) ?? (decision['deepLinkUrl'] as String?) ?? '').trim();
+    final landing = ((decision['resolvedLandingUrl'] as String?) ?? (decision['resolved_landing_url'] as String?) ?? (decision['landingUrl'] as String?) ?? '').trim();
     final candidate = deepLink.isNotEmpty ? deepLink : landing;
     final lower = candidate.toLowerCase();
     if (lower.startsWith('javascript:') ||
@@ -416,5 +509,76 @@ class AdsosClient {
       return null;
     }
     return candidate.isEmpty ? null : Uri.tryParse(candidate);
+  }
+
+  Future<String> requestAttestationChallenge({
+    required String platform,
+    required String publisherId,
+    required String appId,
+    String keyId = '',
+  }) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    try {
+      final req = await client.postUrl(buildEndpointUri('/v1/attestation/challenge'));
+      req.headers.contentType = ContentType.json;
+      final effectiveBrand = _resolveEffectiveBrand(null);
+      if (effectiveBrand.isNotEmpty) {
+        req.headers.set('X-AdsOS-Brand-ID', effectiveBrand);
+      }
+      req.write(jsonEncode({
+        'platform': platform,
+        'publisher_id': publisherId,
+        'app_id': appId,
+        if (keyId.isNotEmpty) 'key_id': keyId,
+      }));
+      final resp = await req.close();
+      final text = await utf8.decoder.bind(resp).join();
+      final decoded = jsonDecode(text) as Map<String, dynamic>;
+      return (decoded['nonce_id'] as String?) ?? '';
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<Map<String, dynamic>> verifyAttestation({
+    required String platform,
+    required String publisherId,
+    required String appId,
+    required String nonceId,
+    required String token,
+    int counter = 1,
+    String keyId = '',
+  }) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    try {
+      final req = await client.postUrl(buildEndpointUri('/v1/attestation/verify'));
+      req.headers.contentType = ContentType.json;
+      final effectiveBrand = _resolveEffectiveBrand(null);
+      if (effectiveBrand.isNotEmpty) {
+        req.headers.set('X-AdsOS-Brand-ID', effectiveBrand);
+      }
+      req.write(jsonEncode({
+        'platform': platform,
+        'publisher_id': publisherId,
+        'app_id': appId,
+        'nonce_id': nonceId,
+        'token': token,
+        'counter': counter,
+        if (keyId.isNotEmpty) 'key_id': keyId,
+      }));
+      final resp = await req.close();
+      final text = await utf8.decoder.bind(resp).join();
+      return {
+        'status': resp.statusCode,
+        'body': text.isNotEmpty ? jsonDecode(text) : null,
+        'attestation': {
+          'kind': platform == 'ios' ? 'app_attest' : 'play_integrity',
+          'token': token,
+          'app_id': appId,
+        },
+      };
+    } finally {
+      client.close();
+    }
   }
 }

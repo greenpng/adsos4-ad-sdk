@@ -7,6 +7,9 @@
   'use strict';
 
   var STORAGE_KEY = 'adsos4_cmp_v1';
+  var RECEIPT_STORAGE_KEY = 'adsos4_cmp_receipt_v1';
+  var RECEIPT_PATH = '/v1/public/cmp/receipt';
+  var VISITOR_DSAR_PATH = '/v1/public/privacy/visitor-dsar';
   var SUPPORTED_LOCALES = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'pt', 'ru', 'de', 'fr'];
 
   var I18N = {
@@ -186,6 +189,8 @@
       tcf: '',
       gpp: '',
       gppSid: '',
+      receiptId: '',
+      receipt: null,
       updatedAt: 0
     };
   }
@@ -199,6 +204,16 @@
           var parsed = JSON.parse(raw);
           if (parsed && typeof parsed === 'object') {
             base = Object.assign(base, parsed);
+          }
+        }
+        var rawReceipt = localStorage.getItem(RECEIPT_STORAGE_KEY);
+        if (rawReceipt) {
+          var parsedReceipt = JSON.parse(rawReceipt);
+          if (parsedReceipt && typeof parsedReceipt === 'object') {
+            base.receipt = parsedReceipt;
+            if (!base.receiptId && (parsedReceipt.receipt_id || parsedReceipt.receiptId)) {
+              base.receiptId = String(parsedReceipt.receipt_id || parsedReceipt.receiptId);
+            }
           }
         }
       }
@@ -217,11 +232,45 @@
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        if (state.receipt || state.receiptId) {
+          localStorage.setItem(RECEIPT_STORAGE_KEY, JSON.stringify(state.receipt || {
+            receipt_id: state.receiptId || '',
+            recorded_at: state.updatedAt
+          }));
+        }
       }
     } catch (_) {}
   }
 
+  function buildEndpointUrl(endpoint, targetPath) {
+    var tp = String(targetPath || '');
+    if (/^https?:\/\//i.test(tp)) return tp;
+    var normPath = tp.charAt(0) === '/' ? tp : ('/' + tp);
+    var ep = String(endpoint || '').trim();
+    if (!ep) return normPath;
+    var qIdx = ep.indexOf('?');
+    if (qIdx >= 0) {
+      var basePart = ep.slice(0, qIdx);
+      var queryPart = ep.slice(qIdx + 1);
+      if (/(?:^|&)path(?:=|$|&)/.test(queryPart)) {
+        var parts = queryPart.split('&').filter(function (p) {
+          return p && p !== 'path' && p.indexOf('path=') !== 0;
+        });
+        parts.push('path=' + encodeURIComponent(normPath).replace(/%2F/g, '/'));
+        return basePart + '?' + parts.join('&');
+      }
+    }
+    return ep.replace(/\/+$/, '') + normPath;
+  }
+
   var state = loadStoredState({});
+  var cmpConfig = {
+    endpoint: '',
+    brandId: '',
+    siteId: '',
+    zoneId: '',
+    fetchImpl: null
+  };
   var listenersTCF = [];
   var listenersGPP = [];
   var listenerIdSeq = 1;
@@ -292,6 +341,137 @@
     };
   }
 
+  function getConsentPayload() {
+    var sig = buildConsentSignal(state);
+    return {
+      consent: sig,
+      receipt_id: state.receiptId || '',
+      receipt: state.receipt || null,
+      decided: Boolean(state.decided),
+      brand_id: cmpConfig.brandId || '',
+      site_id: cmpConfig.siteId || '',
+      zone_id: cmpConfig.zoneId || '',
+      consent_mode: sig.consentModeV2 && sig.consentModeV2.ad_personalization === 'granted' ? 'personalized' : 'contextual_only',
+      updated_at: state.updatedAt || 0
+    };
+  }
+
+  function postCmpReceipt(opts) {
+    var o = opts && typeof opts === 'object' && typeof opts.preventDefault !== 'function' ? opts : {};
+    var ep = String(o.endpoint || cmpConfig.endpoint || '').trim();
+    var fetchFn = o.fetchImpl || cmpConfig.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    var brandId = String(o.brandId || o.brand_id || cmpConfig.brandId || '').trim();
+    var sig = buildConsentSignal(state);
+    var mode = o.consent_mode || o.consentMode || (sig.consentModeV2 && sig.consentModeV2.ad_personalization === 'granted' ? 'personalized' : 'contextual_only');
+    var payload = {
+      site_id: String(o.siteId || o.site_id || cmpConfig.siteId || ''),
+      zone_id: String(o.zoneId || o.zone_id || cmpConfig.zoneId || ''),
+      consent_mode: mode,
+      region: sig.region || 'NONE',
+      tcf: sig.tcf || '',
+      gpp: sig.gpp || '',
+      gpp_sid: sig.gppSid || '',
+      ccpa: sig.ccpa || '',
+      gpc: Boolean(sig.gpc),
+      consent_mode_v2: sig.consentModeV2,
+      pipl_consent: Boolean(sig.piplConsent),
+      pipl_cross_border_consent: Boolean(sig.piplCrossBorderConsent)
+    };
+    if (brandId) payload.brand_id = brandId;
+    var localReceipt = {
+      receipt_id: state.receiptId || ('cmp_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8)),
+      brand_id: brandId,
+      consent_mode: mode,
+      region: payload.region,
+      recorded_at: Date.now()
+    };
+    state.receiptId = localReceipt.receipt_id;
+    state.receipt = localReceipt;
+    saveStoredState(state);
+
+    if (!ep || !fetchFn) {
+      return Promise.resolve({ ok: true, local: true, receipt_id: state.receiptId, receipt: state.receipt });
+    }
+    var headers = { 'Content-Type': 'application/json' };
+    if (brandId) headers['X-AdsOS-Brand-ID'] = brandId;
+    return fetchFn(buildEndpointUrl(ep, RECEIPT_PATH), {
+      method: 'POST',
+      headers: headers,
+      keepalive: true,
+      body: JSON.stringify(payload)
+    }).then(function (resp) {
+      return resp.text().then(function (txt) {
+        var data = null;
+        try { data = txt ? JSON.parse(txt) : null; } catch (_) {}
+        if (data && (data.receipt_id || data.receiptId)) {
+          state.receiptId = String(data.receipt_id || data.receiptId);
+          state.receipt = Object.assign({}, localReceipt, data, { receipt_id: state.receiptId });
+          saveStoredState(state);
+          dispatchCmpUpdatedEvent();
+        }
+        return { ok: Boolean(resp.ok), status: resp.status, data: data, receipt_id: state.receiptId };
+      });
+    }).catch(function (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err), receipt_id: state.receiptId };
+    });
+  }
+
+  function submitVisitorDsar(opts) {
+    var o = opts || {};
+    var ep = String(o.endpoint || cmpConfig.endpoint || '').trim();
+    var fetchFn = o.fetchImpl || cmpConfig.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    var reqType = String(o.requestType || o.request_type || 'export').toLowerCase().trim();
+    if (reqType !== 'export' && reqType !== 'delete') {
+      return Promise.resolve({ ok: false, error: 'invalid_request_type' });
+    }
+    if (!ep || !fetchFn) {
+      return Promise.resolve({ ok: false, error: 'transport_unavailable' });
+    }
+    var brandId = String(o.brandId || o.brand_id || cmpConfig.brandId || '').trim();
+    var cmpReceiptId = String(o.cmpReceiptId || o.cmp_receipt_id || state.receiptId || '').trim();
+    var payload = {
+      request_type: reqType,
+      cmp_receipt_id: cmpReceiptId
+    };
+    if (brandId) payload.brand_id = brandId;
+    if (o.visitorToken || o.visitor_token) payload.visitor_token = String(o.visitorToken || o.visitor_token);
+    if (o.visitorSig || o.visitor_sig) payload.visitor_sig = String(o.visitorSig || o.visitor_sig);
+    if (o.visitorKey || o.visitor_key) payload.visitor_key = String(o.visitorKey || o.visitor_key);
+    if (o.visitorKeyHash || o.visitor_key_hash) payload.visitor_key_hash = String(o.visitorKeyHash || o.visitor_key_hash);
+    var headers = { 'Content-Type': 'application/json' };
+    if (brandId) headers['X-AdsOS-Brand-ID'] = brandId;
+    return fetchFn(buildEndpointUrl(ep, VISITOR_DSAR_PATH), {
+      method: 'POST',
+      headers: headers,
+      keepalive: true,
+      body: JSON.stringify(payload)
+    }).then(function (resp) {
+      return resp.text().then(function (txt) {
+        var data = null;
+        try { data = txt ? JSON.parse(txt) : null; } catch (_) {}
+        return { ok: Boolean(resp.ok), status: resp.status, data: data };
+      });
+    }).catch(function (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    });
+  }
+
+  function dispatchCmpUpdatedEvent() {
+    var payload = getConsentPayload();
+    var ev = null;
+    if (typeof CustomEvent === 'function') {
+      ev = new CustomEvent('adsos:cmp:updated', { detail: payload });
+    } else {
+      ev = { type: 'adsos:cmp:updated', detail: payload };
+    }
+    if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') {
+      try { document.dispatchEvent(ev); } catch (_) {}
+    }
+    if (typeof root !== 'undefined' && root !== document && typeof root.dispatchEvent === 'function') {
+      try { root.dispatchEvent(ev); } catch (_) {}
+    }
+  }
+
   function notifyListeners() {
     var tc = buildTCData();
     var gpp = buildGPPData();
@@ -306,6 +486,7 @@
     if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
       document.dispatchEvent(new CustomEvent('adsos:consent', { detail: sig }));
     }
+    dispatchCmpUpdatedEvent();
   }
 
   function installAPIs() {
@@ -359,40 +540,46 @@
     lastFocused = null;
   }
 
-  function acceptAll() {
+  function acceptAll(opts) {
     state.decided = true;
     state.personalized = !hasGPC();
     state.piplConsent = !hasGPC();
     state.piplCrossBorderConsent = !hasGPC();
     state.doNotSell = hasGPC();
     saveStoredState(state);
+    void postCmpReceipt(opts);
     notifyListeners();
     closeModal();
     return buildConsentSignal(state);
   }
 
-  function rejectAll() {
+  function rejectAll(opts) {
     state.decided = true;
     state.personalized = false;
     state.piplConsent = false;
     state.piplCrossBorderConsent = false;
     state.doNotSell = true;
     saveStoredState(state);
+    void postCmpReceipt(opts);
     notifyListeners();
     closeModal();
     return buildConsentSignal(state);
   }
 
-  function savePreferences(prefs) {
+  function savePreferences(prefs, opts) {
     if (prefs && typeof prefs === 'object') {
       if (prefs.personalized !== undefined) state.personalized = Boolean(prefs.personalized) && !hasGPC();
       if (prefs.piplConsent !== undefined) state.piplConsent = Boolean(prefs.piplConsent) && !hasGPC();
       if (prefs.piplCrossBorderConsent !== undefined) state.piplCrossBorderConsent = Boolean(prefs.piplCrossBorderConsent) && !hasGPC();
       if (prefs.doNotSell !== undefined) state.doNotSell = Boolean(prefs.doNotSell) || hasGPC();
       if (prefs.region) state.region = String(prefs.region);
+      if (prefs.tcf !== undefined) state.tcf = String(prefs.tcf || '');
+      if (prefs.gpp !== undefined) state.gpp = String(prefs.gpp || '');
+      if (prefs.gppSid !== undefined) state.gppSid = String(prefs.gppSid || '');
     }
     state.decided = true;
     saveStoredState(state);
+    void postCmpReceipt(opts);
     notifyListeners();
     closeModal();
     return buildConsentSignal(state);
@@ -530,6 +717,11 @@
 
   function init(opts) {
     var o = opts || {};
+    if (o.endpoint !== undefined) cmpConfig.endpoint = String(o.endpoint || '');
+    if (o.brandId !== undefined || o.brand_id !== undefined) cmpConfig.brandId = String(o.brandId || o.brand_id || '');
+    if (o.siteId !== undefined || o.site_id !== undefined) cmpConfig.siteId = String(o.siteId || o.site_id || '');
+    if (o.zoneId !== undefined || o.zone_id !== undefined) cmpConfig.zoneId = String(o.zoneId || o.zone_id || '');
+    if (typeof o.fetchImpl === 'function') cmpConfig.fetchImpl = o.fetchImpl;
     currentLocale = detectLocale(o.locale);
     state = loadStoredState(o);
     if (o.region) state.region = String(o.region);
@@ -542,7 +734,7 @@
   }
 
   var api = {
-    version: '4.10.0',
+    version: '4.16.0',
     supportedLocales: SUPPORTED_LOCALES.slice(),
     detectLocale: detectLocale,
     init: init,
@@ -551,12 +743,17 @@
     acceptAll: acceptAll,
     rejectAll: rejectAll,
     savePreferences: savePreferences,
+    postCmpReceipt: postCmpReceipt,
+    submitVisitorDsar: submitVisitorDsar,
     getConsent: function () { return buildConsentSignal(state); },
+    getConsentPayload: getConsentPayload,
+    getReceiptId: function () { return state.receiptId || ''; },
     getLabel: function (locale) { return I18N[detectLocale(locale)] || I18N.en; }
   };
 
   if (typeof root !== 'undefined') {
     root.AdsosCMP = api;
+    root.AdsOSCMP = api;
   }
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;

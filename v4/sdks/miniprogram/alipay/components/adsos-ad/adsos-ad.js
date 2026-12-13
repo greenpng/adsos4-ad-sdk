@@ -4,6 +4,7 @@ const {
   trackEvent,
   reportAd,
   releaseReservation,
+  resolveDualTrackClick,
   resolveSafeLanding,
   COMPLIANCE_I18N_LABELS
 } = require('../../index.js');
@@ -85,11 +86,22 @@ Component({
         }
       }
     },
-    onAssetLoad() {
+    requiresPixelGate(decision) {
+      return Boolean(this.props && this.props.requireViewportPixelForImpression) ||
+        String((decision && decision.format) || '').toLowerCase() === 'native_feed';
+    },
+    emitGatedImpression() {
       if (!this.data.decision || this.data.rendered || this.data.renderFailed || this.data.passbackHtml) return;
       this._renderedAtMs = Date.now();
       this.setData({ rendered: true });
       void trackEvent(this.buildCfg(), this.data.decision, 'impression', { rendered: true });
+    },
+    onAssetLoad() {
+      if (!this.data.decision || this._assetLoaded || this.data.renderFailed || this.data.passbackHtml) return;
+      this._assetLoaded = true;
+      if (!this.requiresPixelGate(this.data.decision) || this.data.visibleRatioBps > 0) {
+        this.emitGatedImpression();
+      }
       this.startIntersectionObserver();
     },
     onAssetError() {
@@ -113,11 +125,20 @@ Component({
       }, 200);
     },
     evaluateViewability(ratioBps) {
-      if (!this.data.decision || !this.data.rendered || this.data.renderFailed || this.data.passbackHtml) return;
+      if (!this.data.decision || this.data.renderFailed || this.data.passbackHtml) return;
+      if (!this.data.rendered) {
+        if (this._assetLoaded && ratioBps > 0) {
+          this.emitGatedImpression();
+        } else {
+          return;
+        }
+      }
       if (ratioBps < 5000) {
         this._continuousStartMs = 0;
         return;
       }
+      const isVideo = String(this.data.decision.kind || '').toLowerCase() === 'video' || Boolean(this.data.decision.videoUrl);
+      const minVisibleMs = isVideo ? 2000 : 1000;
       const now = Date.now();
       if (!this._anchored) {
         this._anchored = true;
@@ -134,7 +155,7 @@ Component({
         return;
       }
       const elapsed = now - this._continuousStartMs;
-      if (elapsed >= 1000) {
+      if (elapsed >= minVisibleMs) {
         this.cleanupObservers();
         void trackEvent(this.buildCfg(), this.data.decision, 'viewability', {
           visibleRatioBps: ratioBps,
@@ -146,12 +167,15 @@ Component({
     onTap() {
       if (!this.data.decision || this.data.passbackHtml) return;
       const elapsed = this._renderedAtMs > 0 ? Math.max(0, Date.now() - this._renderedAtMs) : 0;
-      void trackEvent(this.buildCfg(), this.data.decision, 'click', {
-        timeToClickMs: elapsed,
-        visibleRatioBps: this.data.visibleRatioBps,
-        pageVisible: true
-      });
-      const target = resolveSafeLanding(this.data.decision);
+      const clickPlan = resolveDualTrackClick(this.data.decision);
+      if (!clickPlan || clickPlan.shouldPostAsyncClick) {
+        void trackEvent(this.buildCfg(), this.data.decision, 'click', {
+          timeToClickMs: elapsed,
+          visibleRatioBps: this.data.visibleRatioBps,
+          pageVisible: true
+        });
+      }
+      const target = clickPlan ? clickPlan.url : resolveSafeLanding(this.data.decision);
       if (target) {
         if (typeof this.props.onNavigate === 'function') this.props.onNavigate(target);
         if (typeof my !== 'undefined' && typeof my.navigateTo === 'function' && target.startsWith('/')) {

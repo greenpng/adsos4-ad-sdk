@@ -36,28 +36,29 @@ const ALLOWED_PROXY_PATHS = new Set([
 
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'OPTIONS']);
 
-function loadBundledProxySecret() {
+function loadBundledConfig() {
   try {
     const raw = fs.readFileSync(path.join(__dirname, 'adsos4-config.json'), 'utf8');
     const parsed = JSON.parse(raw);
-    return parsed && parsed.proxy_secret ? String(parsed.proxy_secret) : '';
+    return parsed && typeof parsed === 'object' ? parsed : {};
   } catch (_) {
-    return '';
+    return {};
   }
 }
 
 function normalizeConfig(cfg) {
-  const raw = cfg || {};
-  const displayOrigin = String(raw.display_origin || raw.displayOrigin || '').replace(/\/+$/, '');
+  const bundled = loadBundledConfig();
+  const raw = Object.assign({}, bundled, cfg || {});
+  const displayOrigin = String(raw.display_origin || raw.displayOrigin || raw.sdk_origin || '').replace(/\/+$/, '');
   const publisherApiOrigin = String(raw.publisher_api_origin || raw.publisherApiOrigin || displayOrigin).replace(/\/+$/, '');
   const brandId = String(raw.brand_id || raw.brandId || '');
-  const proxySecret = String(raw.proxy_secret || raw.proxySecret || loadBundledProxySecret() || '');
+  const proxySecret = String(raw.proxy_secret || raw.proxySecret || bundled.proxy_secret || '');
   const siteId = String(raw.site_id || raw.siteId || '');
-  const defaultZoneId = String(raw.default_zone_id || raw.defaultZoneId || raw.zoneId || '');
+  const defaultZoneId = String(raw.default_zone_id || raw.defaultZoneId || raw.zone_id || raw.zoneId || '');
   const locale = String(raw.locale || 'auto');
   const format = String(raw.format || 'banner');
   const cmpEnabled = raw.cmp_enabled !== undefined ? Boolean(raw.cmp_enabled) : (raw.cmpEnabled !== undefined ? Boolean(raw.cmpEnabled) : raw.cmpMode !== 'off');
-  const cmpMode = cmpEnabled ? String(raw.cmpMode || 'auto') : 'off';
+  const cmpMode = cmpEnabled ? String(raw.cmp_mode || raw.cmpMode || 'auto') : 'off';
   const antiAdblockProxy = raw.anti_adblock_proxy !== undefined ? Boolean(raw.anti_adblock_proxy) : (raw.antiAdblockProxy !== undefined ? Boolean(raw.antiAdblockProxy) : true);
   return {
     displayOrigin,
@@ -66,7 +67,7 @@ function normalizeConfig(cfg) {
     proxySecret,
     siteId,
     defaultZoneId,
-    zoneId: String(raw.zoneId || defaultZoneId),
+    zoneId: String(raw.zoneId || raw.zone_id || defaultZoneId),
     format,
     locale,
     cmpEnabled,
@@ -186,20 +187,10 @@ function strictTLSProxyRequest(displayOrigin, brandId, method, pathAndQuery, bod
   });
 }
 
-function syncAdsTxt(cfg) {
-  const norm = normalizeConfig(cfg);
+function fetchStrictHttpsText(urlObj, headers) {
   return new Promise((resolve, reject) => {
-    if (!norm.siteId || !norm.publisherApiOrigin) {
-      return resolve('');
-    }
-    const u = new URL('/v1/sites/' + encodeURIComponent(norm.siteId) + '/ads-txt', norm.publisherApiOrigin + '/');
-    if (u.protocol !== 'https:') {
-      return reject(new Error('Strict TLS requires https:// publisher_api_origin'));
-    }
-    const headers = { 'Accept': 'text/plain' };
-    if (norm.brandId) headers['X-AdsOS-Brand-ID'] = norm.brandId;
     const req = https.request(
-      u,
+      urlObj,
       {
         method: 'GET',
         rejectUnauthorized: true,
@@ -216,6 +207,25 @@ function syncAdsTxt(cfg) {
     req.on('error', reject);
     req.end();
   });
+}
+
+async function syncAdsTxt(cfg) {
+  const norm = normalizeConfig(cfg);
+  if (!norm.siteId || !norm.publisherApiOrigin) {
+    return '';
+  }
+  const publicUrl = new URL('/v1/public/ads.txt?site_id=' + encodeURIComponent(norm.siteId), norm.publisherApiOrigin + '/');
+  const authFallbackUrl = new URL('/v1/sites/' + encodeURIComponent(norm.siteId) + '/ads-txt', norm.publisherApiOrigin + '/');
+  if (publicUrl.protocol !== 'https:') {
+    throw new Error('Strict TLS requires https:// publisher_api_origin');
+  }
+  const headers = { 'Accept': 'text/plain' };
+  if (norm.brandId) headers['X-AdsOS-Brand-ID'] = norm.brandId;
+  try {
+    const pubBody = await fetchStrictHttpsText(publicUrl, headers);
+    if (pubBody && pubBody.trim()) return pubBody;
+  } catch (_) {}
+  return fetchStrictHttpsText(authFallbackUrl, headers);
 }
 
 function createGhostMiddleware(cfg) {
@@ -266,6 +276,7 @@ function createGhostMiddleware(cfg) {
 module.exports = {
   license: 'MIT',
   ALLOWED_PROXY_PATHS,
+  loadBundledConfig,
   normalizeConfig,
   renderHeadSnippet,
   adsos4ZoneHelper,

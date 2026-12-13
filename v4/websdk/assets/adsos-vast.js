@@ -196,6 +196,7 @@
       skippable: skipOffsetSec !== null && skipOffsetSec >= 0,
       mediaUrl: extractTag(text, 'MediaFile'),
       clickThrough: extractTag(text, 'ClickThrough'),
+      clickTracking: extractAllTags(text, 'ClickTracking'),
       tracking: extractTrackingUrls(text),
       verifications: extractAdVerifications(text),
       simidUrl: simidMatch ? decodeXmlEntities(simidMatch[1]) : '',
@@ -229,6 +230,7 @@
     var wrapperImps = [];
     var wrapperErrors = [];
     var wrapperTracking = {};
+    var wrapperClickTracking = [];
     var wrapperVerifications = [];
 
     var currentXml = '';
@@ -258,6 +260,7 @@
       }
       visited[nextUri] = true;
       wrapperImps = wrapperImps.concat(parsed.impressions || []);
+      wrapperClickTracking = wrapperClickTracking.concat(parsed.clickTracking || []);
       if (parsed.error) wrapperErrors.push(parsed.error);
       Object.keys(parsed.tracking || {}).forEach(function (k) {
         if (!wrapperTracking[k]) wrapperTracking[k] = [];
@@ -275,6 +278,7 @@
 
     parsed.impressions = wrapperImps.concat(parsed.impressions || []);
     parsed.impression = parsed.impressions[0] || '';
+    parsed.clickTracking = wrapperClickTracking.concat(parsed.clickTracking || []);
     parsed.wrapperErrors = wrapperErrors;
     parsed.wrapperDepth = depth;
     parsed.verifications = wrapperVerifications.concat(parsed.verifications || []);
@@ -396,28 +400,108 @@
     };
   }
 
+  var QUARTILE_EVENTS = {
+    start: true,
+    firstQuartile: true,
+    midpoint: true,
+    thirdQuartile: true,
+    complete: true,
+  };
+
+  function appendVastTelemetryParams(rawUrl, telemetry) {
+    if (!rawUrl || !telemetry) return rawUrl;
+    try {
+      var u = new URL(String(rawUrl));
+      if (typeof telemetry.elapsed_ms === 'number' && !u.searchParams.has('elapsed_ms')) {
+        u.searchParams.set('elapsed_ms', String(Math.max(0, Math.round(telemetry.elapsed_ms))));
+      }
+      if (typeof telemetry.muted === 'boolean' && !u.searchParams.has('muted')) {
+        u.searchParams.set('muted', telemetry.muted ? '1' : '0');
+      }
+      if (typeof telemetry.volume === 'number' && !u.searchParams.has('volume')) {
+        u.searchParams.set('volume', String(Math.max(0, Math.min(1, Math.round(telemetry.volume * 100) / 100))));
+      }
+      if (typeof telemetry.visible_ratio_bps === 'number' && !u.searchParams.has('visible_ratio_bps')) {
+        u.searchParams.set('visible_ratio_bps', String(Math.max(0, Math.min(10000, Math.round(telemetry.visible_ratio_bps)))));
+      }
+      if (typeof telemetry.continuous_visible_ms === 'number' && !u.searchParams.has('continuous_visible_ms')) {
+        u.searchParams.set('continuous_visible_ms', String(Math.max(0, Math.round(telemetry.continuous_visible_ms))));
+      }
+      return u.toString();
+    } catch (_) {
+      return rawUrl;
+    }
+  }
+
   function bindVideoPlayer(videoEl, parsedVast, fetchImpl, opts) {
     var send = fetchImpl || (typeof fetch === 'function' ? fetch : null);
     var options = opts || {};
+    var nowFn = typeof options.now === 'function' ? options.now : function () { return Date.now(); };
     var fired = {};
     var interrupted = false;
+    var playStartedAt = 0;
+    var isPlaying = false;
+    var viewabilityThreshold = typeof options.viewabilityThreshold === 'number' ? options.viewabilityThreshold : 0.5;
+    var viewabilityMinMs = typeof options.viewabilityMinMs === 'number' && options.viewabilityMinMs > 0 ? options.viewabilityMinMs : 2000;
+    var currentVisibleRatio = typeof options.initialVisibleRatio === 'number' ? options.initialVisibleRatio : 0;
+    var visibleSinceMs = null;
+    var viewabilityTimer = null;
+    var viewabilityObserver = null;
 
-    function dispatchOm(evName) {
+    function pageVisible() {
+      return typeof document === 'undefined' ? true : document.visibilityState === 'visible';
+    }
+
+    function readAudioState() {
+      var muted = Boolean(videoEl && videoEl.muted);
+      var vol = videoEl && typeof videoEl.volume === 'number' && !isNaN(videoEl.volume)
+        ? Math.max(0, Math.min(1, Math.round(videoEl.volume * 100) / 100))
+        : (muted ? 0 : 1);
+      return { muted: muted, volume: muted ? 0 : vol };
+    }
+
+    function readTelemetry(extra) {
+      var audio = readAudioState();
+      var elapsed = playStartedAt > 0 ? Math.max(0, nowFn() - playStartedAt) : 0;
+      return Object.assign({
+        elapsed_ms: elapsed,
+        muted: audio.muted,
+        volume: audio.volume,
+      }, extra || {});
+    }
+
+    function dispatchOm(evName, telemetry) {
       var vers = (parsedVast && parsedVast.verifications) || [];
       if (vers.length === 0) return;
       if (typeof options.onOmEvent === 'function') {
-        options.onOmEvent(evName, vers);
+        options.onOmEvent(evName, vers, telemetry);
       }
       if (typeof globalThis !== 'undefined' && globalThis.OmidSessionClient && typeof globalThis.OmidSessionClient.recordEvent === 'function') {
-        globalThis.OmidSessionClient.recordEvent(evName, vers);
+        globalThis.OmidSessionClient.recordEvent(evName, vers, telemetry);
       }
     }
 
-    function fire(evName) {
-      if (!send || fired[evName] || interrupted) return;
+    function fire(evName, extraTelemetry) {
+      if (fired[evName] || interrupted) return;
       var urls = [];
       if (evName === 'impression') {
         urls = (parsedVast.impressions && parsedVast.impressions.length > 0) ? parsedVast.impressions : (parsedVast.impression ? [parsedVast.impression] : []);
+      } else if (evName === 'viewability') {
+        if (parsedVast.wrapperTracking && Array.isArray(parsedVast.wrapperTracking.viewability)) {
+          urls = urls.concat(parsedVast.wrapperTracking.viewability);
+        }
+        if (parsedVast.wrapperTracking && Array.isArray(parsedVast.wrapperTracking.viewable)) {
+          urls = urls.concat(parsedVast.wrapperTracking.viewable);
+        }
+        if (parsedVast.tracking && parsedVast.tracking.viewability) {
+          urls.push(parsedVast.tracking.viewability);
+        }
+        if (parsedVast.tracking && parsedVast.tracking.viewable) {
+          urls.push(parsedVast.tracking.viewable);
+        }
+        if (options.viewabilityUrl) {
+          urls.push(options.viewabilityUrl);
+        }
       } else {
         if (parsedVast.wrapperTracking && Array.isArray(parsedVast.wrapperTracking[evName])) {
           urls = urls.concat(parsedVast.wrapperTracking[evName]);
@@ -426,19 +510,112 @@
           urls.push(parsedVast.tracking[evName]);
         }
       }
-      if (urls.length === 0) return;
+      var telemetry = QUARTILE_EVENTS[evName] || evName === 'viewability' ? readTelemetry(extraTelemetry) : null;
+      if (urls.length === 0 && !(evName === 'viewability' && typeof options.onViewable === 'function')) return;
       fired[evName] = true;
-      dispatchOm(evName);
+      dispatchOm(evName, telemetry);
+      if (QUARTILE_EVENTS[evName] && typeof options.onQuartile === 'function') {
+        options.onQuartile(evName, telemetry);
+      }
+      if (evName === 'viewability' && typeof options.onViewable === 'function') {
+        options.onViewable(telemetry);
+      }
+      if (!send) return;
       for (var i = 0; i < urls.length; i++) {
-        void send(urls[i], { method: 'GET', keepalive: true });
+        var targetUrl = (QUARTILE_EVENTS[evName] || evName === 'viewability')
+          ? appendVastTelemetryParams(urls[i], telemetry)
+          : urls[i];
+        void send(targetUrl, { method: 'GET', keepalive: true });
       }
     }
 
+    function clearViewabilityTimer() {
+      if (viewabilityTimer) {
+        clearTimeout(viewabilityTimer);
+        viewabilityTimer = null;
+      }
+    }
+
+    function evaluateVideoViewability(nowOverride) {
+      if (fired.viewability || interrupted) {
+        clearViewabilityTimer();
+        return;
+      }
+      var now = typeof nowOverride === 'number' ? nowOverride : nowFn();
+      if (typeof options.getVisibleRatio === 'function') {
+        var measured = options.getVisibleRatio();
+        if (typeof measured === 'number' && !isNaN(measured)) currentVisibleRatio = measured;
+      }
+      var eligible = isPlaying && pageVisible() && currentVisibleRatio >= viewabilityThreshold;
+      if (!eligible) {
+        visibleSinceMs = null;
+        clearViewabilityTimer();
+        return;
+      }
+      if (visibleSinceMs === null) {
+        visibleSinceMs = now;
+      }
+      var continuousMs = Math.max(0, now - visibleSinceMs);
+      if (continuousMs >= viewabilityMinMs) {
+        clearViewabilityTimer();
+        fire('viewability', {
+          visible_ratio_bps: Math.round(currentVisibleRatio * 10000),
+          continuous_visible_ms: continuousMs,
+        });
+        return;
+      }
+      if (!viewabilityTimer) {
+        var rem = Math.max(10, viewabilityMinMs - continuousMs);
+        viewabilityTimer = setTimeout(function () {
+          viewabilityTimer = null;
+          evaluateVideoViewability();
+        }, rem);
+      }
+    }
+
+    function reportVisibility(ratio, nowOverride) {
+      if (typeof ratio === 'number' && !isNaN(ratio)) {
+        currentVisibleRatio = Math.max(0, Math.min(1, ratio));
+      }
+      evaluateVideoViewability(nowOverride);
+      return Boolean(fired.viewability);
+    }
+
+    function handleClick(ev) {
+      if (ev && typeof ev.preventDefault === 'function') {
+        ev.preventDefault();
+      }
+      var clickTrackingUrls = (parsedVast && Array.isArray(parsedVast.clickTracking)) ? parsedVast.clickTracking : [];
+      if (send) {
+        for (var ci = 0; ci < clickTrackingUrls.length; ci++) {
+          void send(clickTrackingUrls[ci], { method: 'GET', keepalive: true });
+        }
+      }
+      var safeClickThrough = sanitizeVastHref(parsedVast && parsedVast.clickThrough);
+      if (typeof options.onClick === 'function') {
+        options.onClick(safeClickThrough, clickTrackingUrls);
+      } else if (safeClickThrough && typeof window !== 'undefined' && typeof window.open === 'function') {
+        try { window.open(safeClickThrough, '_blank', 'noopener,noreferrer'); } catch (_) {}
+      }
+      return { clickThrough: safeClickThrough, clickTrackingCount: clickTrackingUrls.length };
+    }
+
     function onPlay() {
+      isPlaying = true;
+      if (!playStartedAt) playStartedAt = nowFn();
       fire('impression');
       fire('start');
+      evaluateVideoViewability();
+    }
+    function onPause() {
+      isPlaying = false;
+      visibleSinceMs = null;
+      clearViewabilityTimer();
     }
     function onTimeUpdate() {
+      if (!playStartedAt) playStartedAt = nowFn();
+      isPlaying = true;
+      evaluateVideoViewability();
       if (!videoEl.duration || videoEl.duration <= 0) return;
       var pct = videoEl.currentTime / videoEl.duration;
       if (pct >= 0.25) fire('firstQuartile');
@@ -446,12 +623,16 @@
       if (pct >= 0.75) fire('thirdQuartile');
     }
     function onEnded() {
+      isPlaying = false;
+      clearViewabilityTimer();
       if (!interrupted) fire('complete');
     }
     // MB-AD-07: use server-signed interrupt/error URLs directly without mutating signed query parameters.
     function interrupt() {
       if (interrupted || fired.complete) return;
       interrupted = true;
+      isPlaying = false;
+      clearViewabilityTimer();
       var interruptUrl = parsedVast && parsedVast.tracking && parsedVast.tracking.interrupt;
       if (send && interruptUrl) {
         fired.interrupt = true;
@@ -461,6 +642,8 @@
     function onError() {
       if (interrupted || fired.complete) return;
       interrupted = true;
+      isPlaying = false;
+      clearViewabilityTimer();
       var errorUrl = (parsedVast && parsedVast.tracking && parsedVast.tracking.error) || (parsedVast && parsedVast.error) || (parsedVast && parsedVast.tracking && parsedVast.tracking.interrupt);
       if (send && errorUrl) {
         fired.error = true;
@@ -471,11 +654,34 @@
     function skip() {
       if (interrupted || fired.complete) return false;
       interrupted = true;
+      isPlaying = false;
+      clearViewabilityTimer();
       fire('skip');
       if (typeof options.onSkip === 'function') {
         options.onSkip();
       }
       return true;
+    }
+
+    var obsTarget = options.viewabilityElement || videoEl;
+    if (obsTarget && typeof IntersectionObserver !== 'undefined') {
+      try {
+        viewabilityObserver = new IntersectionObserver(function (entries) {
+          for (var i = 0; i < entries.length; i++) {
+            currentVisibleRatio = entries[i].intersectionRatio;
+            evaluateVideoViewability();
+          }
+        }, { threshold: [0, 0.25, 0.5, 0.75, 1] });
+        viewabilityObserver.observe(obsTarget);
+      } catch (_) {
+        viewabilityObserver = null;
+      }
+    }
+    function onVisChange() {
+      evaluateVideoViewability();
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onVisChange);
     }
 
     var ctrlHandle = null;
@@ -484,29 +690,43 @@
         onSkip: function () {
           skip();
         },
+        onClick: handleClick,
       }));
     }
 
     if (videoEl && typeof videoEl.addEventListener === 'function') {
       videoEl.addEventListener('play', onPlay);
+      videoEl.addEventListener('pause', onPause);
       videoEl.addEventListener('timeupdate', onTimeUpdate);
       videoEl.addEventListener('ended', onEnded);
       videoEl.addEventListener('error', onError);
+      videoEl.addEventListener('click', handleClick);
     }
 
     return {
       skip: skip,
+      click: handleClick,
+      reportVisibility: reportVisibility,
       interrupt: interrupt,
       error: onError,
       disconnect: function () {
+        clearViewabilityTimer();
+        if (viewabilityObserver && typeof viewabilityObserver.disconnect === 'function') {
+          viewabilityObserver.disconnect();
+        }
+        if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+          document.removeEventListener('visibilitychange', onVisChange);
+        }
         if (ctrlHandle && typeof ctrlHandle.disconnect === 'function') {
           ctrlHandle.disconnect();
         }
         if (videoEl && typeof videoEl.removeEventListener === 'function') {
           videoEl.removeEventListener('play', onPlay);
+          videoEl.removeEventListener('pause', onPause);
           videoEl.removeEventListener('timeupdate', onTimeUpdate);
           videoEl.removeEventListener('ended', onEnded);
           videoEl.removeEventListener('error', onError);
+          videoEl.removeEventListener('click', handleClick);
         }
       },
     };
@@ -531,6 +751,27 @@
     var adLabel = document.createElement('span');
     adLabel.textContent = (options.i18n && options.i18n.ad_label) || 'Ad';
     left.appendChild(adLabel);
+
+    var safeClickThrough = sanitizeVastHref(parsedVast && parsedVast.clickThrough);
+    if (safeClickThrough) {
+      var cta = document.createElement('a');
+      cta.href = safeClickThrough;
+      cta.target = '_blank';
+      cta.rel = 'noopener noreferrer';
+      cta.setAttribute('data-adsos-vast-click', '1');
+      cta.textContent = (options.i18n && options.i18n.learn_more) || 'Learn more';
+      cta.style.cssText = 'color:#fde68a;text-decoration:underline;min-height:24px;display:inline-flex;align-items:center;';
+      cta.onclick = function (ev) {
+        if (typeof options.onClick === 'function') {
+          options.onClick(ev);
+        } else if (send && parsedVast && Array.isArray(parsedVast.clickTracking)) {
+          for (var ci = 0; ci < parsedVast.clickTracking.length; ci++) {
+            void send(parsedVast.clickTracking[ci], { method: 'GET', keepalive: true });
+          }
+        }
+      };
+      left.appendChild(cta);
+    }
 
     var safeWhy = sanitizeVastHref(options.whyThisAdUrl);
     if (safeWhy) {
@@ -656,6 +897,7 @@
     parseVmapXml: parseVmapXml,
     createVmapScheduler: createVmapScheduler,
     createSimidSession: createSimidSession,
+    appendVastTelemetryParams: appendVastTelemetryParams,
     bindVideoPlayer: bindVideoPlayer,
     attachVideoControls: attachVideoControls,
   };
