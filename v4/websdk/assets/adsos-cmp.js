@@ -467,7 +467,7 @@
     if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') {
       try { document.dispatchEvent(ev); } catch (_) {}
     }
-    if (typeof root !== 'undefined' && root !== document && typeof root.dispatchEvent === 'function') {
+    if (typeof root !== 'undefined' && (typeof document === 'undefined' || root !== document) && typeof root.dispatchEvent === 'function') {
       try { root.dispatchEvent(ev); } catch (_) {}
     }
   }
